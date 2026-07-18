@@ -5,6 +5,13 @@
     immich = {
       enable = true;
       package = pkgs.unstable.immich;
+      port = const.ports.immich;
+      environment = {
+        IMMICH_TELEMETRY_INCLUDE = "all";
+        IMMICH_API_METRICS_PORT = toString const.ports.immich_server_metrics;
+        IMMICH_MICROSERVICES_METRICS_PORT = toString const.ports.immich_microservices_metrics;
+      };
+      machine-learning.environment.IMMICH_PORT = toString const.ports.immich_machine_learning;
     };
     nginx.virtualHosts."photos.freopen.org" = {
       forceSSL = true;

@@ -10,6 +10,7 @@
     chess_erdos_metrics = 4001;
     ghost = 2368;
     immich = 2283;
+    immich_machine_learning = 3003;
     immich_server_metrics = 5004;
     immich_microservices_metrics = 5005;
     immich_rclone_metrics = 5572;

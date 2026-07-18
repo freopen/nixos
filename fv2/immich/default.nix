@@ -1,9 +1,10 @@
-{ const, ... }:
+{ const, pkgs, ... }:
 {
   imports = [ ./rclone.nix ];
   services = {
     immich = {
       enable = true;
+      package = pkgs.unstable.immich;
     };
     nginx.virtualHosts."photos.freopen.org" = {
       forceSSL = true;

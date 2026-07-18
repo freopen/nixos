@@ -86,11 +86,46 @@
     serviceConfig = {
       Type = "oneshot";
       User = "root";
-      ExecStart = "${pkgs.nix}/bin/nix flake update --flake /nix/config";
+      ExecStart = pkgs.writeShellScript "refresh-flake-lock" ''
+        set -euo pipefail
+
+        lock=/nix/config/flake.lock
+        backup=/nix/config/flake.lock.bak.$(${pkgs.coreutils}/bin/date +%F)
+
+        ${pkgs.coreutils}/bin/cp --preserve=mode,ownership,timestamps "$lock" "$backup"
+        trap '${pkgs.coreutils}/bin/cp --preserve=mode,ownership,timestamps "$backup" "$lock"' ERR
+
+        shopt -s nullglob
+        backups=(/nix/config/flake.lock.bak.????-??-??)
+        if (( ''${#backups[@]} > 5 )); then
+          ${pkgs.coreutils}/bin/rm -- "''${backups[@]:0:''${#backups[@]}-5}"
+        fi
+
+        ${pkgs.nix}/bin/nix flake update --flake /nix/config
+      '';
     };
   };
   systemd.services.nixos-upgrade = {
     requires = [ "refresh-flake-lock.service" ];
     after = [ "refresh-flake-lock.service" ];
+    unitConfig.OnFailure = [ "rollback-flake-lock.service" ];
+  };
+  systemd.services.rollback-flake-lock = {
+    description = "Roll back flake.lock after a failed system upgrade";
+    serviceConfig = {
+      Type = "oneshot";
+      ExecStart = pkgs.writeShellScript "rollback-flake-lock" ''
+        set -euo pipefail
+
+        lock=/nix/config/flake.lock
+
+        shopt -s nullglob
+        backups=(/nix/config/flake.lock.bak.????-??-??)
+        if (( ''${#backups[@]} > 0 )); then
+          backup="''${backups[-1]}"
+          ${pkgs.coreutils}/bin/cp --preserve=mode,ownership,timestamps "$backup" "$lock"
+        fi
+      '';
+    };
   };
 }

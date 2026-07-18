@@ -26,7 +26,7 @@ echo "Syncing local directory: $SCRIPT_DIR"
 echo "To remote: $REMOTE_USER@$REMOTE_HOST:$REMOTE_DIR"
 
 rsync -rltDvz --no-p --no-g --no-o \
-    --exclude='flake.lock' \
+    --exclude='flake.lock*' \
     --exclude='.git/' \
     --exclude='result' \
     --delete \

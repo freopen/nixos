@@ -1,4 +1,4 @@
-{ chess_erdos, ... }:
+{ chess_erdos, const, ... }:
 {
   imports = [
     chess_erdos.nixosModules.default
@@ -14,12 +14,12 @@
       mode = "0750";
     }
   ];
-  services.grafana-alloy-freopen.metrics.chess_erdos = 4001;
+  services.grafana-alloy-freopen.metrics.chess_erdos = const.ports.chess_erdos_metrics;
   services.nginx.virtualHosts."freopen.org" = {
     forceSSL = true;
     enableACME = true;
     locations."/" = {
-      proxyPass = "http://127.0.0.1:3001/";
+      proxyPass = "http://127.0.0.1:${toString const.ports.chess_erdos}/";
     };
     extraConfig = ''
       ssl_client_certificate ${../common/cloudflare_auth_origin_pull.pem};

@@ -1,4 +1,4 @@
-{ ... }:
+{ const, ... }:
 {
   imports = [ ./rclone.nix ];
   services = {
@@ -9,7 +9,7 @@
       forceSSL = true;
       enableACME = true;
       locations."/" = {
-        proxyPass = "http://localhost:2283/";
+        proxyPass = "http://localhost:${toString const.ports.immich}/";
         proxyWebsockets = true;
         extraConfig = ''
           client_max_body_size 50000M;
@@ -63,7 +63,7 @@
     '';
   };
   services.grafana-alloy-freopen.metrics = {
-    immich_server = 5004;
-    immich_microservices = 5005;
+    immich_server = const.ports.immich_server_metrics;
+    immich_microservices = const.ports.immich_microservices_metrics;
   };
 }

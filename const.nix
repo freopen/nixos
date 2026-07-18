@@ -1,4 +1,19 @@
 {
+  ports = {
+    http = 80;
+    https = 443;
+    nginx_proxy = 8443;
+    nginx_status = 8080;
+    nginx_metrics = 9113;
+    nginxlog_metrics = 9117;
+    chess_erdos = 3001;
+    chess_erdos_metrics = 4001;
+    ghost = 2368;
+    immich = 2283;
+    immich_server_metrics = 5004;
+    immich_microservices_metrics = 5005;
+    immich_rclone_metrics = 5572;
+  };
   ssh = {
     laptop = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKSmDAAVneedqvzs/FFe0HiqfN3MFOD53AuQTJDVpXWz freopen@bazzite";
     fd0 = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIG2FILUcJIZGpr/Gf9uD2QrKrcTn2t3up9JYYIl5fluM freopen@fd0";

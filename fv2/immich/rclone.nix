@@ -1,5 +1,6 @@
 {
   config,
+  const,
   lib,
   pkgs,
   ...
@@ -96,5 +97,5 @@ in
       TimeoutStartSec = 60 * 60;
     };
   };
-  services.grafana-alloy-freopen.metrics.immich_rclone = 5572;
+  services.grafana-alloy-freopen.metrics.immich_rclone = const.ports.immich_rclone_metrics;
 }

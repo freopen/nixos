@@ -1,4 +1,9 @@
-{ config, pkgs, ... }:
+{
+  config,
+  const,
+  pkgs,
+  ...
+}:
 {
   users.users.ghost = {
     isSystemUser = true;
@@ -39,7 +44,7 @@
         database__connection__debug = "false";
         security__staffDeviceVerification = "false";
       };
-      ports = [ "127.0.0.1:2368:2368" ];
+      ports = [ "127.0.0.1:2368:${toString const.ports.ghost}" ];
     };
   };
   systemd.services.podman-ghost.serviceConfig = {
@@ -50,7 +55,7 @@
   services.nginx.virtualHosts."ayrlin.freopen.org" = {
     forceSSL = true;
     enableACME = true;
-    locations."/".proxyPass = "http://127.0.0.1:2368/";
+    locations."/".proxyPass = "http://127.0.0.1:${toString const.ports.ghost}/";
   };
   age.secrets.ghost-backup.file = ../secrets/ghost_backup.age;
   services.restic.backups.ghost = {

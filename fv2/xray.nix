@@ -1,9 +1,9 @@
-{ config, pkgs, ... }:
+{ config, const, pkgs, ... }:
 {
   age.secrets.xray.file = ../secrets/xray.age;
   networking.firewall.allowedTCPPorts = [
-    80
-    443
+    const.ports.http
+    const.ports.https
   ];
   systemd.services.xray = {
     after = [ "network.target" ];

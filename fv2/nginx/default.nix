@@ -1,4 +1,4 @@
-{ ... }:
+{ const, ... }:
 let
   logFields = [
     "remote_addr"
@@ -22,8 +22,8 @@ let
 in
 {
   networking.firewall.allowedTCPPorts = [
-    80
-    443
+    const.ports.http
+    const.ports.https
   ];
   services.nginx = {
     enable = true;
@@ -31,17 +31,17 @@ in
     defaultListen = [
       {
         addr = "*";
-        port = 80;
+        port = const.ports.http;
         ssl = false;
       }
       {
         addr = "[::]";
-        port = 443;
+        port = const.ports.https;
         ssl = true;
       }
       {
         addr = "127.0.0.1";
-        port = 8443;
+        port = const.ports.nginx_proxy;
         proxyProtocol = true;
         ssl = true;
       }
@@ -61,7 +61,7 @@ in
       listen = [
         {
           addr = "127.0.0.1";
-          port = 8080;
+          port = const.ports.nginx_status;
           ssl = false;
         }
       ];
@@ -83,7 +83,7 @@ in
     nginx = {
       enable = true;
       listenAddress = "127.0.0.1";
-      scrapeUri = "http://127.0.0.1:8080/nginx_status";
+      scrapeUri = "http://127.0.0.1:${toString const.ports.nginx_status}/nginx_status";
     };
     nginxlog = {
       enable = true;
@@ -115,7 +115,7 @@ in
     };
   };
   services.grafana-alloy-freopen.metrics = {
-    nginx = 9113;
-    nginxlog = 9117;
+    nginx = const.ports.nginx_metrics;
+    nginxlog = const.ports.nginxlog_metrics;
   };
 }

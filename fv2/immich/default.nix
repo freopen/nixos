@@ -7,7 +7,7 @@
       package = pkgs.unstable.immich;
       port = const.ports.immich;
       environment = {
-        IMMICH_TELEMETRY_INCLUDE = "all";
+        IMMICH_TELEMETRY_INCLUDE = "job,host,api";
         IMMICH_API_METRICS_PORT = toString const.ports.immich_server_metrics;
         IMMICH_MICROSERVICES_METRICS_PORT = toString const.ports.immich_microservices_metrics;
       };
@@ -29,8 +29,24 @@
     };
   };
   environment.persistence."/nix/persist".directories = [
-    "/var/lib/immich"
-    "/var/lib/redis-immich"
+    {
+      directory = "/var/cache/immich";
+      user = "immich";
+      group = "immich";
+      mode = "0700";
+    }
+    {
+      directory = "/var/lib/immich";
+      user = "immich";
+      group = "immich";
+      mode = "0700";
+    }
+    {
+      directory = "/var/lib/redis-immich";
+      user = "redis-immich";
+      group = "redis-immich";
+      mode = "0700";
+    }
   ];
   systemd.mounts =
     builtins.map

@@ -19,6 +19,7 @@ builtins.listToAttrs (
     "google_cloud_storage"
     "grafana"
     "rclone"
+    "sat_tracker"
     "webhooks"
     "xray"
   ]

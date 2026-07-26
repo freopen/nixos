@@ -9,6 +9,7 @@
     ./monitoring.nix
     ./nginx
     ./postgres.nix
+    ./sat_tracker.nix
     ./xray.nix
   ];
   boot.loader.grub = {

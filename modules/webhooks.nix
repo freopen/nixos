@@ -16,7 +16,6 @@ let
     name = "mail-to-webhook";
     runtimeInputs = [
       pkgs.curl
-      pkgs.gnused
     ];
     text = ''
       localPart="''${ORIGINAL_RECIPIENT%@*}"
@@ -29,15 +28,15 @@ let
       fi
 
       if ! status=$(
-        sed '1,/^\r\{0,1\}$/d' |
-          curl \
-            --silent \
-            --show-error \
-            --output /dev/null \
-            --write-out '%{http_code}' \
-            --resolve 'hooks.freopen.org:443:[::1]' \
-            --data-urlencode 'message@-' \
-            "https://hooks.freopen.org/h/$hash/$tag"
+        curl \
+          --silent \
+          --show-error \
+          --output /dev/null \
+          --write-out '%{http_code}' \
+          --resolve 'hooks.freopen.org:443:[::1]' \
+          --header 'Content-Type: message/rfc822' \
+          --data-binary '@-' \
+          "https://hooks.freopen.org/h/$hash/$tag"
       ); then
         exit 75
       fi

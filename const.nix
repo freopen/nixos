@@ -6,6 +6,7 @@
     nginx_status = 8080;
     nginx_metrics = 9113;
     nginxlog_metrics = 9117;
+    sat_tracker = 8081;
     chess_erdos = 3001;
     chess_erdos_metrics = 4001;
     ghost = 2368;

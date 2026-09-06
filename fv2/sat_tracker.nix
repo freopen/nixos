@@ -70,4 +70,5 @@
   };
 
   services.webhooks.hooks.sat-tracker = "http://127.0.0.1:${toString const.ports.sat_tracker}/mail";
+  services.webhooks.hooks.sat-tracker-tg = "http://127.0.0.1:${toString const.ports.sat_tracker}/tg";
 }

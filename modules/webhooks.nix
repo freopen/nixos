@@ -94,7 +94,6 @@ in
         proxyPass = "$webhook_proxy_pass";
         extraConfig = ''
           include ${config.age.secrets.webhooks.path};
-          access_log off;
           limit_req zone=webhooks burst=10 nodelay;
           limit_req_status 429;
           if ($secure_link = "") {

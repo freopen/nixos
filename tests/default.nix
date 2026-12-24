@@ -1,0 +1,236 @@
+{
+  self,
+  pkgs,
+  nixpkgs,
+}:
+let
+  inherit (nixpkgs) lib;
+  fv2 = self.nixosConfigurations.fv2.config;
+
+  # Secrets & recipients hygiene
+  secretFilesOnDisk = lib.sort builtins.lessThan (
+    lib.filter (lib.hasSuffix ".age") (builtins.attrNames (builtins.readDir ../secrets))
+  );
+  declaredSecretFiles = lib.sort builtins.lessThan (
+    lib.unique (map (s: baseNameOf (toString s.file)) (builtins.attrValues fv2.age.secrets))
+  );
+  recipientLines = lib.filter (l: l != "") (
+    lib.splitString "\n" (builtins.readFile ../secrets/recipients)
+  );
+  expectedRootKeys = lib.filter (l: !(lib.hasSuffix " root@fv2" l)) recipientLines;
+
+  # Isolated module unit test evaluations
+  evalTestSystem =
+    extraModules:
+    (nixpkgs.lib.nixosSystem {
+      system = "x86_64-linux";
+      modules = [
+        (
+          { ... }:
+          {
+            imports = [
+              self.inputs.agenix.nixosModules.default
+              self.inputs.impermanence.nixosModules.impermanence
+              ../modules
+            ];
+            fileSystems."/" = {
+              device = "none";
+              fsType = "tmpfs";
+            };
+            boot.loader.grub.device = "nodev";
+            networking.hostName = "test-host";
+            system.stateVersion = "22.05";
+          }
+        )
+      ]
+      ++ extraModules;
+    }).config;
+
+  failedPortAssertionsOf =
+    cfg:
+    builtins.filter (
+      a: !a.assertion && lib.hasInfix "networking.allocatedPorts" a.message
+    ) cfg.assertions;
+
+  portsCollisionCfg = evalTestSystem [
+    {
+      networking.allocatedPorts = {
+        svc-a = 8080;
+        svc-b = 8080;
+      };
+    }
+  ];
+
+  portsUnregisteredCfg = evalTestSystem [
+    {
+      services.webhooks.hooks.unregistered = "http://127.0.0.1:9999/";
+    }
+  ];
+
+  rootlessTestCfg = evalTestSystem [
+    {
+      services.rootlessContainers = {
+        plain-app = {
+          image = "example.com/plain:latest";
+          ports = [ "127.0.0.1:9001:80" ];
+        };
+        distroless-app = {
+          image = "example.com/distroless:latest";
+          containerUid = 65532;
+          ports = [ "127.0.0.1:9002:8080" ];
+        };
+      };
+    }
+  ];
+
+  webhooksDisabledCfg = evalTestSystem [ { } ];
+  webhooksEnabledCfg = evalTestSystem [
+    {
+      networking.allocatedPorts.demo = 9000;
+      services.webhooks.hooks.demo = "http://127.0.0.1:9000/";
+    }
+  ];
+
+  monitoringTestCfg = evalTestSystem [
+    {
+      networking.allocatedPorts.my-svc = 9999;
+      services.monitoring = {
+        enable = true;
+        metrics."my-svc.v1" = 9999;
+      };
+    }
+  ];
+
+  assertions = [
+    {
+      name = "fv2 evaluates cleanly without unfree packages and with all NixOS assertions passing";
+      ok =
+        !(fv2.nixpkgs.config.allowUnfree or false) && builtins.isString fv2.system.build.toplevel.drvPath;
+      detail = "allowUnfree must be false and toplevel drvPath must evaluate";
+    }
+    {
+      name = "all secrets on disk are referenced and all referenced secrets exist";
+      ok = secretFilesOnDisk == declaredSecretFiles;
+      detail = "onDisk=${builtins.toJSON secretFilesOnDisk} declared=${builtins.toJSON declaredSecretFiles}";
+    }
+    {
+      name = "root authorizedKeys match secrets/recipients minus host key";
+      ok =
+        fv2.users.users.root.openssh.authorizedKeys.keys == expectedRootKeys
+        && expectedRootKeys != [ ]
+        && !(lib.any (lib.hasSuffix " root@fv2") fv2.users.users.root.openssh.authorizedKeys.keys);
+      detail = "root keys did not match secrets/recipients";
+    }
+    {
+      name = "ports module detects duplicate port allocations";
+      ok = lib.any (a: lib.hasInfix "Port collision" a.message) (
+        failedPortAssertionsOf portsCollisionCfg
+      );
+      detail = "ports module failed to flag colliding ports";
+    }
+    {
+      name = "ports module detects unregistered loopback targets";
+      ok = lib.any (a: lib.hasInfix "missing from networking.allocatedPorts" a.message) (
+        failedPortAssertionsOf portsUnregisteredCfg
+      );
+      detail = "ports module failed to flag unregistered webhook target port";
+    }
+    {
+      name = "rootless-container configures podman, ports, userns keep-id, and unitConfig StartLimit";
+      ok =
+        rootlessTestCfg.virtualisation.podman.enable
+        && rootlessTestCfg.virtualisation.podman.autoPrune.enable
+        && rootlessTestCfg.networking.allocatedPorts.plain-app == 9001
+        && rootlessTestCfg.networking.allocatedPorts.distroless-app == 9002
+        && rootlessTestCfg.users.users.plain-app.linger
+        && rootlessTestCfg.users.users.plain-app.autoSubUidGidRange
+        && builtins.elem "--userns=keep-id" rootlessTestCfg.virtualisation.oci-containers.containers.plain-app.extraOptions
+        && builtins.elem "--userns=keep-id:uid=65532,gid=65532" rootlessTestCfg.virtualisation.oci-containers.containers.distroless-app.extraOptions
+        && rootlessTestCfg.systemd.services.podman-plain-app.unitConfig.StartLimitBurst == 3
+        && rootlessTestCfg.systemd.services.podman-plain-app.unitConfig.StartLimitIntervalSec == 3600
+        && !(rootlessTestCfg.systemd.services.podman-plain-app.serviceConfig ? StartLimitBurst);
+      detail = "rootless-container module assertions failed";
+    }
+    {
+      name = "webhooks module is inactive when no hooks are defined";
+      ok =
+        !webhooksDisabledCfg.services.opensmtpd.enable
+        && !(webhooksDisabledCfg.services.nginx.virtualHosts ? "hooks.freopen.org");
+      detail = "webhooks should stay disabled when hooks = {}";
+    }
+    {
+      name = "webhooks module wires nginx map, opensmtpd, and firewall when hooks exist";
+      ok =
+        webhooksEnabledCfg.services.opensmtpd.enable
+        && builtins.elem 25 webhooksEnabledCfg.networking.firewall.allowedTCPPorts
+        && failedPortAssertionsOf webhooksEnabledCfg == [ ]
+        && webhooksEnabledCfg.services.nginx.virtualHosts ? "hooks.freopen.org"
+        && lib.hasInfix ''"demo" "http://127.0.0.1:9000/";'' webhooksEnabledCfg.services.nginx.commonHttpConfig;
+      detail = "webhooks module failed to wire nginx/opensmtpd";
+    }
+    {
+      name = "monitoring module configures upstream services.alloy and sanitizes scrape labels";
+      ok =
+        monitoringTestCfg.services.alloy.enable
+        && failedPortAssertionsOf monitoringTestCfg == [ ]
+        &&
+          lib.hasInfix ''prometheus.scrape "my_svc_v1"''
+            monitoringTestCfg.environment.etc."alloy/metrics.alloy".text
+        &&
+          lib.hasInfix ''job_name = "my-svc.v1"''
+            monitoringTestCfg.environment.etc."alloy/metrics.alloy".text
+        &&
+          lib.hasInfix ''"__address__" = "127.0.0.1:9999"''
+            monitoringTestCfg.environment.etc."alloy/metrics.alloy".text;
+      detail = "monitoring module assertions failed";
+    }
+  ];
+
+  failedAssertions = builtins.filter (a: !a.ok) assertions;
+  assertionReport = lib.concatMapStringsSep "\n" (
+    a: "FAIL: ${a.name} (${a.detail})"
+  ) failedAssertions;
+in
+{
+  eval-invariants =
+    if failedAssertions != [ ] then
+      throw "Nix evaluation invariant tests failed:\n${assertionReport}"
+    else
+      pkgs.runCommand "eval-invariants" { } ''
+        echo "All ${toString (builtins.length assertions)} evaluation invariants passed."
+        touch $out
+      '';
+
+  # Run all NixOS system.checks (alloy validate, sshd, postgresql, wrappers, and co-located module/service tests).
+  system-checks =
+    pkgs.runCommand "fv2-system-checks"
+      {
+        buildInputs = fv2.system.checks;
+      }
+      ''
+        echo "Verified ${toString (builtins.length fv2.system.checks)} NixOS system checks."
+        touch $out
+      '';
+
+  test-fzf-preview = self.packages.x86_64-linux.fzf-preview.tests.smoke;
+
+  shellcheck =
+    pkgs.runCommand "shellcheck"
+      {
+        nativeBuildInputs = [ pkgs.shellcheck ];
+      }
+      ''
+        shellcheck ${../deploy.sh} ${../edit-secret.sh}
+        touch $out
+      '';
+
+  nixfmt =
+    pkgs.runCommand "nixfmt-check"
+      {
+        nativeBuildInputs = [ pkgs.nixfmt ];
+      }
+      ''
+        nixfmt --check $(find ${self} -name '*.nix' | sort)
+        touch $out
+      '';
+}

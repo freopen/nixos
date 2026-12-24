@@ -27,8 +27,9 @@ let
         exit 0
       fi
 
+      curl_bin="''${CURL_BIN:-curl}"
       if ! status=$(
-        curl \
+        "$curl_bin" \
           --silent \
           --show-error \
           --output /dev/null \
@@ -50,6 +51,56 @@ let
       esac
     '';
   };
+
+  mockCurl = pkgs.writeShellScript "mock-curl" ''
+    set -euo pipefail
+    body=$(cat)
+    printf '%s|%s\n' "''${*: -1}" "$body" >> "$MOCK_LOG"
+    if [[ "''${MOCK_FAIL:-0}" == "1" ]]; then
+      exit 7
+    fi
+    printf '%s' "$MOCK_STATUS"
+  '';
+
+  testMailToWebhook = pkgs.runCommand "test-mail-to-webhook" { } ''
+    set -euo pipefail
+    tmp=$(mktemp -d)
+    log="$tmp/curl.log"
+
+    export CURL_BIN="${mockCurl}"
+    export MOCK_LOG="$log"
+    valid="0123456789abcdef0123456789ABCDEF_sat-tracker@hooks.freopen.org"
+
+    # Valid recipient -> 200 exits 0 and posts to expected URL with body
+    MOCK_STATUS=200 ORIGINAL_RECIPIENT="$valid" \
+      ${lib.getExe mailToWebhook} <<< "Subject: Test"
+    grep -Fx 'https://hooks.freopen.org/h/0123456789abcdef0123456789ABCDEF/sat-tracker|Subject: Test' "$log"
+
+    # Malformed recipient -> drops silently (exit 0) without calling curl
+    : > "$log"
+    MOCK_STATUS=200 ORIGINAL_RECIPIENT="bad_recipient@hooks.freopen.org" \
+      ${lib.getExe mailToWebhook} <<< "ignored" 2>/dev/null
+    [[ ! -s "$log" ]]
+
+    # HTTP status -> sysexits mapping
+    expect_code() {
+      local expected=$1 status=$2 fail=''${3:-0} rc=0
+      MOCK_STATUS="$status" MOCK_FAIL="$fail" ORIGINAL_RECIPIENT="$valid" \
+        ${lib.getExe mailToWebhook} <<< "body" || rc=$?
+      if [[ "$rc" -ne "$expected" ]]; then
+        echo "status=$status fail=$fail: expected rc=$expected, got rc=$rc" >&2
+        exit 1
+      fi
+    }
+
+    expect_code 0 204
+    expect_code 75 429
+    expect_code 0 404
+    expect_code 75 503
+    expect_code 75 000 1
+
+    touch $out
+  '';
 in
 {
   options.services.webhooks = {
@@ -64,6 +115,7 @@ in
   };
 
   config = lib.mkIf (cfg.hooks != { }) {
+    system.checks = [ testMailToWebhook ];
     age.secrets.webhooks = {
       file = ../secrets/webhooks.age;
       owner = "nginx";
@@ -71,6 +123,7 @@ in
     };
 
     networking.firewall.allowedTCPPorts = [ 25 ];
+    networking.allocatedPorts.opensmtpd = 25;
 
     users.groups.webhooks = { };
     users.users.webhooks = {

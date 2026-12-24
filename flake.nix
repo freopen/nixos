@@ -3,7 +3,6 @@
 
   inputs = {
     nixpkgs.url = "github:nixos/nixpkgs/nixos-26.11";
-    nixpkgs-unstable.url = "github:nixos/nixpkgs/nixos-unstable";
     impermanence.url = "github:nix-community/impermanence";
     agenix = {
       url = "github:ryantm/agenix";
@@ -11,28 +10,29 @@
     };
     chess_erdos = {
       url = "github:freopen/chess-erdos";
-      # url = "/home/freopen/Projects/chess-erdos";
       inputs.nixpkgs.follows = "nixpkgs";
     };
   };
 
   outputs =
-    { nixpkgs, ... }@flakeInputs:
+    {
+      self,
+      nixpkgs,
+      ...
+    }@inputs:
     let
-      inputs = flakeInputs // {
-        const = import ./const.nix;
-      };
+      system = "x86_64-linux";
+      pkgs = nixpkgs.legacyPackages.${system};
     in
     {
-      nixosConfigurations = {
-        fv2 = nixpkgs.lib.nixosSystem {
-          system = "x86_64-linux";
-          specialArgs = inputs;
-          modules = [
-            ./common
-            ./fv2
-          ];
-        };
+      nixosConfigurations.fv2 = nixpkgs.lib.nixosSystem {
+        inherit system;
+        specialArgs = inputs;
+        modules = [ ./system ];
       };
+
+      packages.${system}.fzf-preview = pkgs.callPackage ./pkgs/fzf-preview.nix { };
+      checks.${system} = import ./tests { inherit self pkgs nixpkgs; };
+      formatter.${system} = pkgs.nixfmt;
     };
 }

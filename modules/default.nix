@@ -1,7 +1,8 @@
-{ ... }:
 {
   imports = [
-    ./alloy.nix
+    ./monitoring.nix
+    ./ports.nix
+    ./rootless-container.nix
     ./webhooks.nix
   ];
 }

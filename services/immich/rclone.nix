@@ -1,11 +1,11 @@
 {
   config,
-  const,
   lib,
   pkgs,
   ...
 }:
 let
+  metricsPort = 5572;
   rcloneConfig = builtins.toFile "rclone.conf" (
     lib.generators.toINI { } {
       gcs = {
@@ -33,6 +33,7 @@ in
     owner = "immich-rclone";
     group = "immich-rclone";
   };
+
   users = {
     users.immich-rclone = {
       isSystemUser = true;
@@ -41,6 +42,7 @@ in
     };
     groups.immich-rclone.members = [ "immich" ];
   };
+
   systemd.tmpfiles.rules = [ "d /var/lib/immich-cloud 0770 immich immich" ];
   environment.persistence."/nix/persist".directories = [
     {
@@ -50,10 +52,12 @@ in
       mode = "0700";
     }
   ];
+
   programs.fuse = {
     enable = true;
     userAllowOther = true;
   };
+
   systemd.services.immich-rclone = {
     after = [
       "network-online.target"
@@ -72,6 +76,7 @@ in
         "${pkgs.rclone}/bin/rclone mount crypt: /var/lib/immich-cloud "
         + lib.cli.toCommandLineShellGNU { } {
           rc = true;
+          rc-addr = "127.0.0.1:${toString metricsPort}";
           rc-enable-metrics = true;
           rc-no-auth = true;
           config = rcloneConfig;
@@ -94,10 +99,32 @@ in
           tpslimit = 10;
           tpslimit-burst = 1000;
         };
-      ExecStartPost = "${pkgs.rclone}/bin/rclone rc vfs/refresh dir=thumbs recursive=true --timeout=1h";
+      ExecStartPost = "${pkgs.rclone}/bin/rclone rc --url=http://127.0.0.1:${toString metricsPort} vfs/refresh dir=thumbs recursive=true --timeout=1h";
       Restart = "on-failure";
       TimeoutStartSec = 60 * 60;
     };
   };
-  services.grafana-alloy-freopen.metrics.immich_rclone = const.ports.immich_rclone_metrics;
+
+  # Cap GCS download bandwidth for immich-rclone to control egress costs.
+  networking.nftables = {
+    preCheckRuleset = ''
+      sed 's/skuid immich-rclone/skuid nobody/g' -i ruleset.conf
+    '';
+    tables.ratelimit = {
+      name = "ratelimit";
+      family = "inet";
+      content = ''
+        limit lim_gcp {
+          rate over 1000 kbytes/second burst 1024 mbytes
+        }
+        chain immich {
+          type filter hook input priority filter; policy accept;
+          meta skuid immich-rclone ct direction reply limit name "lim_gcp" log drop
+        }
+      '';
+    };
+  };
+
+  services.monitoring.metrics.immich_rclone = metricsPort;
+  networking.allocatedPorts.immich-rclone-metrics = metricsPort;
 }

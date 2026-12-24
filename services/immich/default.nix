@@ -1,0 +1,106 @@
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
+let
+  # Non-default metrics ports (Immich defaults 8081/8082 would collide with sat-tracker on 8081).
+  apiMetricsPort = 5004;
+  microservicesMetricsPort = 5005;
+in
+{
+  imports = [ ./rclone.nix ];
+
+  services.immich = {
+    enable = true;
+    environment = {
+      IMMICH_TELEMETRY_INCLUDE = "job,host,api";
+      IMMICH_API_METRICS_PORT = toString apiMetricsPort;
+      IMMICH_MICROSERVICES_METRICS_PORT = toString microservicesMetricsPort;
+    };
+  };
+
+  # Pinned to 15 because /var/lib/postgresql/15 on fv2 requires manual pg_upgrade before bumping.
+  services.postgresql = {
+    package = pkgs.postgresql_15;
+    ensureUsers = [
+      {
+        name = "root";
+        ensureClauses.superuser = true;
+      }
+    ];
+  };
+
+  services.nginx.virtualHosts."photos.freopen.org" = {
+    forceSSL = true;
+    enableACME = true;
+    locations."/" = {
+      proxyPass = "http://localhost:${toString config.services.immich.port}/";
+      proxyWebsockets = true;
+      extraConfig = ''
+        client_max_body_size 50000M;
+        proxy_read_timeout 600s;
+        proxy_send_timeout 600s;
+        send_timeout 600s;
+      '';
+    };
+  };
+
+  environment.persistence."/nix/persist".directories = [
+    "/var/lib/postgresql"
+    {
+      directory = "/var/cache/immich";
+      user = "immich";
+      group = "immich";
+      mode = "0700";
+    }
+    {
+      directory = "/var/lib/immich";
+      user = "immich";
+      group = "immich";
+      mode = "0700";
+    }
+    {
+      directory = "/var/lib/redis-immich";
+      user = "redis-immich";
+      group = "redis-immich";
+      mode = "0700";
+    }
+  ];
+
+  systemd.mounts =
+    builtins.map
+      (dir: {
+        where = "/var/lib/immich/${dir}";
+        what = "/var/lib/immich-cloud/${dir}";
+        type = "none";
+        options = "bind,_netdev";
+        after = [ "immich-rclone.service" ];
+        bindsTo = [ "immich-rclone.service" ];
+        requiredBy = [
+          "immich-server.service"
+          "immich-machine-learning.service"
+        ];
+        before = [
+          "immich-server.service"
+          "immich-machine-learning.service"
+        ];
+      })
+      [
+        "library"
+        "thumbs"
+      ];
+
+  services.monitoring.metrics = {
+    immich_server = apiMetricsPort;
+    immich_microservices = microservicesMetricsPort;
+  };
+
+  networking.allocatedPorts = {
+    immich-server = config.services.immich.port;
+    immich-ml = lib.toInt config.services.immich.machine-learning.environment.IMMICH_PORT;
+    immich-server-metrics = apiMetricsPort;
+    immich-microservices-metrics = microservicesMetricsPort;
+  };
+}

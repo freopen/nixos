@@ -1,28 +1,16 @@
-{ modulesPath, const, ... }:
+{ modulesPath, ... }:
 {
   imports = [
     (modulesPath + "/profiles/qemu-guest.nix")
-    ./chess_erdos.nix
-    ./fishnet.nix
-    ./ghost.nix
-    ./immich
-    ./monitoring.nix
-    ./nginx
-    ./postgres.nix
-    ./sat_tracker.nix
-    ./xray.nix
   ];
+
+  services.qemuGuest.enable = true;
+
   boot.loader.grub = {
     enable = true;
     device = "/dev/vda";
   };
-  boot.initrd.availableKernelModules = [
-    "ata_piix"
-    "uhci_hcd"
-    "virtio_pci"
-    "sr_mod"
-    "virtio_blk"
-  ];
+
   fileSystems."/" = {
     device = "none";
     fsType = "tmpfs";
@@ -46,13 +34,14 @@
       size = 32 * 1024;
     }
   ];
+
   networking = {
     useNetworkd = true;
     nftables = {
       enable = true;
+      # stateVersion < 23.11 defaults flushRuleset to true; keep false to avoid wiping Podman tables.
       flushRuleset = false;
     };
-    hostName = "fv2";
     interfaces.ens3.ipv4 = {
       addresses = [
         {
@@ -89,39 +78,5 @@
       "2606:4700:4700::1111"
       "2606:4700:4700::1001"
     ];
-  };
-  time.timeZone = "UTC";
-  system.autoUpgrade = {
-    dates = "Sat, 09:00";
-    allowReboot = true;
-  };
-  services.openssh = {
-    enable = true;
-    hostKeys = [
-      {
-        path = "/nix/ssh/ssh_host_ed25519_key";
-        type = "ed25519";
-      }
-    ];
-    settings = {
-      X11Forwarding = false;
-      PasswordAuthentication = false;
-      KbdInteractiveAuthentication = false;
-    };
-  };
-  services.qemuGuest.enable = true;
-  users.users.root.openssh.authorizedKeys.keys = with const.ssh; [
-    laptop
-    phone
-    fd0
-  ];
-  environment.persistence."/nix/persist" = {
-    directories = [
-      "/var/lib/nixos"
-      "/var/lib/systemd/coredump"
-      "/var/lib/systemd/timers"
-      "/root"
-    ];
-    files = [ "/etc/machine-id" ];
   };
 }

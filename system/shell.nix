@@ -1,4 +1,7 @@
 { pkgs, ... }:
+let
+  fzfPreview = pkgs.callPackage ../pkgs/fzf-preview.nix { };
+in
 {
   environment = {
     systemPackages = with pkgs; [
@@ -27,12 +30,15 @@
       MANROFFOPT = "-c";
     };
   };
+
   users.defaultUserShell = pkgs.zsh;
+
   programs.neovim = {
     enable = true;
     defaultEditor = true;
     vimAlias = true;
   };
+
   programs.zsh = {
     enable = true;
     autosuggestions = {
@@ -57,7 +63,7 @@
     '';
     interactiveShellInit = ''
       ZSH_ALIAS_FINDER_AUTOMATIC=true
-      FZF_DEFAULT_OPTS="--preview '${pkgs.fzf-preview}/bin/fzf-preview {}'"
+      FZF_DEFAULT_OPTS="--preview '${fzfPreview}/bin/fzf-preview {}'"
     '';
     ohMyZsh = {
       enable = true;

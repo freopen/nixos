@@ -8,7 +8,7 @@
       "extraNixConfig": "experimental-features = nix-command flakes"
     }
   },
-  "onCreateCommand": "nix-env -iA nixpkgs.nixd nixpkgs.nixfmt nixpkgs.agenix-cli",
+  "onCreateCommand": "nix-env -iA nixpkgs.nixd nixpkgs.nixfmt nixpkgs.rage nixpkgs.shellcheck",
   "customizations": {
     "vscode": {
       "extensions": ["jnoortheen.nix-ide"]

@@ -1,4 +1,4 @@
-{ const, ... }:
+{ config, ... }:
 let
   logFields = [
     "remote_addr"
@@ -22,68 +22,41 @@ let
 in
 {
   networking.firewall.allowedTCPPorts = [
-    const.ports.http
-    const.ports.https
+    80
+    443
   ];
+  networking.allocatedPorts = {
+    nginx-http = 80;
+    nginx-https = 443;
+    prometheus-nginx = config.services.prometheus.exporters.nginx.port;
+    prometheus-nginxlog = config.services.prometheus.exporters.nginxlog.port;
+  };
+
   services.nginx = {
     enable = true;
     enableReload = true;
-    defaultListen = [
-      {
-        addr = "*";
-        port = const.ports.http;
-        ssl = false;
-      }
-      {
-        addr = "[::]";
-        port = const.ports.https;
-        ssl = true;
-      }
-      {
-        addr = "127.0.0.1";
-        port = const.ports.nginx_proxy;
-        proxyProtocol = true;
-        ssl = true;
-      }
-    ];
+    statusPage = true;
     recommendedTlsSettings = true;
     recommendedOptimisation = true;
     recommendedProxySettings = true;
     recommendedGzipSettings = true;
     recommendedBrotliSettings = true;
-    proxyTimeout = "600s";
     commonHttpConfig = ''
       log_format json_combined escape=json '{${jsonFields}}';
       access_log /var/log/nginx/access.log json_combined;
-      set_real_ip_from 127.0.0.1;
     '';
-    virtualHosts."nginx-status.local" = {
-      listen = [
-        {
-          addr = "127.0.0.1";
-          port = const.ports.nginx_status;
-          ssl = false;
-        }
-      ];
-      locations."/nginx_status" = {
-        extraConfig = ''
-          stub_status on;
-          access_log off;
-        '';
-      };
-    };
   };
-  users.users.nginx.extraGroups = [ "acme" ];
+
   security.acme = {
     acceptTerms = true;
     defaults.email = "freopen@freopen.org";
   };
   environment.persistence."/nix/persist".directories = [ "/var/lib/acme" ];
+
   services.prometheus.exporters = {
     nginx = {
       enable = true;
       listenAddress = "127.0.0.1";
-      scrapeUri = "http://127.0.0.1:${toString const.ports.nginx_status}/nginx_status";
     };
     nginxlog = {
       enable = true;
@@ -94,9 +67,7 @@ in
           name = "nginx";
           source.files = [ "/var/log/nginx/access.log" ];
           format = "{${jsonFields}}";
-          labels = {
-            app = "nginx";
-          };
+          labels.app = "nginx";
           histogram_buckets = [
             0.005
             0.01
@@ -114,8 +85,9 @@ in
       ];
     };
   };
-  services.grafana-alloy-freopen.metrics = {
-    nginx = const.ports.nginx_metrics;
-    nginxlog = const.ports.nginxlog_metrics;
+
+  services.monitoring.metrics = {
+    nginx = config.services.prometheus.exporters.nginx.port;
+    nginxlog = config.services.prometheus.exporters.nginxlog.port;
   };
 }

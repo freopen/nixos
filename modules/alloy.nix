@@ -208,7 +208,7 @@ in
       serviceConfig = {
         User = "grafana-alloy";
         ExecStart = ''
-          ${pkgs.unstable.grafana-alloy}/bin/alloy \
+          ${pkgs.grafana-alloy}/bin/alloy \
             run ${cfg.configFile} \
             --storage.path /var/lib/grafana-alloy
         '';

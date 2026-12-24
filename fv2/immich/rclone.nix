@@ -50,8 +50,10 @@ in
       mode = "0700";
     }
   ];
-  environment.systemPackages = [ pkgs.fuse3 ];
-  programs.fuse.userAllowOther = true;
+  programs.fuse = {
+    enable = true;
+    userAllowOther = true;
+  };
   systemd.services.immich-rclone = {
     after = [
       "network-online.target"
@@ -68,7 +70,7 @@ in
       StateDirectoryMode = "0700";
       ExecStart =
         "${pkgs.rclone}/bin/rclone mount crypt: /var/lib/immich-cloud "
-        + lib.cli.toGNUCommandLineShell { } {
+        + lib.cli.toCommandLineShellGNU { } {
           rc = true;
           rc-enable-metrics = true;
           rc-no-auth = true;

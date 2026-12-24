@@ -1,10 +1,9 @@
-{ const, pkgs, ... }:
+{ const, ... }:
 {
   imports = [ ./rclone.nix ];
   services = {
     immich = {
       enable = true;
-      package = pkgs.unstable.immich;
       port = const.ports.immich;
       environment = {
         IMMICH_TELEMETRY_INCLUDE = "job,host,api";

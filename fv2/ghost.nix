@@ -11,7 +11,7 @@
     home = "/var/lib/ghost";
     autoSubUidGidRange = true;
     group = "ghost";
-    linger = false;
+    linger = true;
   };
   users.groups.ghost = { };
   environment.persistence."/nix/persist".directories = [

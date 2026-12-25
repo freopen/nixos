@@ -36,6 +36,13 @@
         ];
       };
 
+      pythonPackages = ps: [
+        ps.psycopg
+        ps.pytest
+      ];
+      pythonTestEnv = pkgs.python3.withPackages pythonPackages;
+      pythonDevEnv = pkgs.python3.withPackages (ps: pythonPackages ps ++ [ ps.pip ]);
+
       treefmtWrapped = pkgs.symlinkJoin {
         name = "treefmt-wrapped";
         paths = [ pkgs.treefmt ];
@@ -51,6 +58,19 @@
         '';
         meta.mainProgram = "treefmt";
       };
+
+      devEnv = pkgs.buildEnv {
+        name = "fv2-dev-env";
+        paths = [
+          pkgs.basedpyright
+          pkgs.nixd
+          pkgs.nixfmt
+          pkgs.rage
+          pkgs.ruff
+          pythonDevEnv
+          treefmtWrapped
+        ];
+      };
     in
     {
       nixosConfigurations.fv2 = nixpkgs.lib.nixosSystem {
@@ -59,11 +79,18 @@
         modules = [ ./system ];
       };
 
-      packages.${system}.deploy-remote = deployRemote;
+      packages.${system} = {
+        deploy-remote = deployRemote;
+        dev-env = devEnv;
+      };
       apps.${system}.deploy-remote = {
         type = "app";
         program = lib.getExe deployRemote;
         meta.description = "Build, diff, confirm, and apply fv2 NixOS configuration";
+      };
+
+      devShells.${system}.default = pkgs.mkShellNoCC {
+        packages = [ devEnv ];
       };
 
       checks.${system} = import ./tests {
@@ -71,6 +98,7 @@
           self
           pkgs
           nixpkgs
+          pythonTestEnv
           treefmtWrapped
           ;
       };

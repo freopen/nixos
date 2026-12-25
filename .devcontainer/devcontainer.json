@@ -8,14 +8,20 @@
       "extraNixConfig": "experimental-features = nix-command flakes"
     }
   },
-  "onCreateCommand": "nix-env -iA nixpkgs.nixd nixpkgs.nixfmt nixpkgs.rage nixpkgs.python3 nixpkgs.ruff nixpkgs.basedpyright nixpkgs.treefmt",
+  "onCreateCommand": "nix profile add --no-write-lock-file .#dev-env",
   "customizations": {
     "vscode": {
       "extensions": [
         "jnoortheen.nix-ide",
+        "ms-python.python",
         "charliermarsh.ruff",
         "detachhead.basedpyright"
-      ]
+      ],
+      "settings": {
+        "python.defaultInterpreterPath": "/home/vscode/.nix-profile/bin/python3",
+        "python.languageServer": "None",
+        "python.analysis.typeCheckingMode": "off"
+      }
     }
   },
   "runArgs": [

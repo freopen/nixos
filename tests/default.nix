@@ -2,15 +2,12 @@
   self,
   pkgs,
   nixpkgs,
+  pythonTestEnv,
   treefmtWrapped,
 }:
 let
   inherit (nixpkgs) lib;
   fv2 = self.nixosConfigurations.fv2.config;
-  pythonTestEnv = pkgs.python3.withPackages (ps: [
-    ps.psycopg
-    ps.pytest
-  ]);
 
   # Secrets & recipients hygiene
   secretFilesOnDisk = lib.sort builtins.lessThan (

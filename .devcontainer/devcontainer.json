@@ -3,10 +3,19 @@
   "image": "mcr.microsoft.com/devcontainers/base:debian",
   "features": {
     "ghcr.io/devcontainers/features/nix": {
-      "multiUser": true,
+      // Single-user mode is required because containerUser="vscode" with --cap-drop=ALL
+      // and no-new-privileges cannot start nix-daemon (1.4.0+ dropped the /nix volume
+      // that previously masked this via Podman --userns=keep-id ownership).
+      "multiUser": false,
       "version": "latest",
       "extraNixConfig": "experimental-features = nix-command flakes"
     }
+  },
+  // The nix feature only adds /nix/var/nix/profiles/default/bin to containerEnv.PATH;
+  // expose the single-user profile for non-login shells (onCreateCommand, VS Code).
+  "remoteEnv": {
+    "PATH": "/home/vscode/.nix-profile/bin:${containerEnv:PATH}",
+    "NIX_SSL_CERT_FILE": "/etc/ssl/certs/ca-certificates.crt"
   },
   "onCreateCommand": "nix profile add --no-write-lock-file .#dev-env",
   "customizations": {

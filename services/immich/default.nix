@@ -14,11 +14,14 @@ in
 
   services.immich = {
     enable = true;
+    host = "127.0.0.1";
     environment = {
       IMMICH_TELEMETRY_INCLUDE = "job,host,api";
       IMMICH_API_METRICS_PORT = toString apiMetricsPort;
       IMMICH_MICROSERVICES_METRICS_PORT = toString microservicesMetricsPort;
+      IMMICH_MACHINE_LEARNING_URL = lib.mkForce "http://127.0.0.1:${config.services.immich.machine-learning.environment.IMMICH_PORT}";
     };
+    machine-learning.environment.IMMICH_HOST = lib.mkForce "127.0.0.1";
   };
 
   # Pinned to 15 because /var/lib/postgresql/15 on fv2 requires manual pg_upgrade before bumping.
@@ -37,7 +40,7 @@ in
     forceSSL = true;
     enableACME = true;
     locations."/" = {
-      proxyPass = "http://localhost:${toString config.services.immich.port}/";
+      proxyPass = "http://127.0.0.1:${toString config.services.immich.port}/";
       proxyWebsockets = true;
       extraConfig = ''
         client_max_body_size 50000M;

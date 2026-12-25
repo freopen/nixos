@@ -12,9 +12,14 @@ let
       null
     else
       let
-        m = builtins.match "https?://(127\\.0\\.0\\.1|localhost):([0-9]+)(/.*)?" url;
+        m = builtins.match "https?://127\\.0\\.0\\.1:([0-9]+)(/.*)?" url;
       in
-      if m == null then null else lib.toInt (builtins.elemAt m 1);
+      if m == null then null else lib.toInt (builtins.elemAt m 0);
+
+  isNonCanonicalLoopbackUrl =
+    url: url != null && builtins.match "https?://(localhost|\\[::1])(:[0-9]+)?(/.*)?" url != null;
+
+  isNonCanonicalLoopbackPortSpec = spec: builtins.match "(localhost|\\[::1]):.*" spec != null;
 
   portValues = builtins.attrValues cfg;
 
@@ -29,15 +34,21 @@ let
   );
 
   nginxListenPorts = map (l: l.port) config.services.nginx.defaultListen;
-  nginxProxyPorts = lib.filter (p: p != null) (
-    lib.concatMap (
-      vhost: map (loc: parseLoopbackUrlPort (loc.proxyPass or null)) (builtins.attrValues vhost.locations)
-    ) (builtins.attrValues config.services.nginx.virtualHosts)
+  nginxProxyUrls = lib.concatMap (
+    vhost: map (loc: loc.proxyPass or null) (builtins.attrValues vhost.locations)
+  ) (builtins.attrValues config.services.nginx.virtualHosts);
+  webhookTargetUrls = builtins.attrValues config.services.webhooks.hooks;
+  containerPortSpecs = lib.concatMap (c: c.ports) (
+    builtins.attrValues config.services.rootlessContainers
   );
-  webhookTargetPorts = lib.filter (p: p != null) (
-    map parseLoopbackUrlPort (builtins.attrValues config.services.webhooks.hooks)
-  );
+
+  nginxProxyPorts = lib.filter (p: p != null) (map parseLoopbackUrlPort nginxProxyUrls);
+  webhookTargetPorts = lib.filter (p: p != null) (map parseLoopbackUrlPort webhookTargetUrls);
   monitoringPorts = builtins.attrValues config.services.monitoring.metrics;
+
+  nonCanonicalLoopbackRefs =
+    (lib.filter isNonCanonicalLoopbackUrl (nginxProxyUrls ++ webhookTargetUrls))
+    ++ (lib.filter isNonCanonicalLoopbackPortSpec containerPortSpecs);
 
   referencedPorts = lib.unique (
     nginxListenPorts ++ nginxProxyPorts ++ webhookTargetPorts ++ monitoringPorts
@@ -60,6 +71,10 @@ in
       {
         assertion = unregisteredPorts == [ ];
         message = "Referenced loopback/nginx ports missing from networking.allocatedPorts: ${builtins.toJSON unregisteredPorts}";
+      }
+      {
+        assertion = nonCanonicalLoopbackRefs == [ ];
+        message = "Non-canonical loopback addresses (use 127.0.0.1 instead of localhost or [::1]): ${builtins.toJSON nonCanonicalLoopbackRefs}";
       }
     ];
   };

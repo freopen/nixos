@@ -69,6 +69,14 @@ let
     }
   ];
 
+  portsNonCanonicalLoopbackCfg = evalTestSystem [
+    {
+      networking.allocatedPorts.local-hook = 9998;
+      services.webhooks.hooks.local-hook = "http://localhost:9998/";
+      services.nginx.virtualHosts."example.test".locations."/".proxyPass = "http://[::1]:9998/";
+    }
+  ];
+
   rootlessTestCfg = evalTestSystem [
     {
       services.rootlessContainers = {
@@ -173,6 +181,27 @@ let
         failedPortAssertionsOf portsUnregisteredCfg
       );
       detail = "ports module failed to flag unregistered webhook target port";
+    }
+    {
+      name = "ports module rejects non-canonical loopback addresses (localhost and [::1])";
+      ok = lib.any (
+        a:
+        !a.assertion
+        && lib.hasInfix "Non-canonical loopback addresses" a.message
+        && lib.hasInfix "http://localhost:9998/" a.message
+        && lib.hasInfix "http://[::1]:9998/" a.message
+      ) portsNonCanonicalLoopbackCfg.assertions;
+      detail = "ports module failed to reject localhost and [::1] loopback URLs";
+    }
+    {
+      name = "immich server and machine-learning bind and talk over 127.0.0.1";
+      ok =
+        fv2.systemd.services.immich-server.environment.IMMICH_HOST == "127.0.0.1"
+        &&
+          fv2.systemd.services.immich-server.environment.IMMICH_MACHINE_LEARNING_URL
+          == "http://127.0.0.1:3003"
+        && fv2.systemd.services.immich-machine-learning.environment.IMMICH_HOST == "127.0.0.1";
+      detail = "immich services must use 127.0.0.1 instead of localhost";
     }
     {
       name = "rootless-container configures podman, ports, userns keep-id, and unitConfig StartLimit";

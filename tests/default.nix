@@ -101,6 +101,25 @@ let
     }
   ];
 
+  pgCollationDisabledCfg = evalTestSystem [
+    {
+      services.postgresql = {
+        enable = true;
+        package = pkgs.postgresql_15;
+      };
+    }
+  ];
+
+  pgCollationEnabledCfg = evalTestSystem [
+    {
+      services.postgresql = {
+        enable = true;
+        package = pkgs.postgresql_15;
+        autoRefreshCollation.enable = true;
+      };
+    }
+  ];
+
   assertions = [
     {
       name = "fv2 evaluates cleanly without unfree packages and with all NixOS assertions passing";
@@ -183,6 +202,30 @@ let
           lib.hasInfix ''"__address__" = "127.0.0.1:9999"''
             monitoringTestCfg.environment.etc."alloy/metrics.alloy".text;
       detail = "monitoring module assertions failed";
+    }
+    {
+      name = "postgresql-collation module is inactive by default";
+      ok = !(pgCollationDisabledCfg.systemd.services ? postgresql-collation-refresh);
+      detail = "postgresql-collation-refresh.service should not be created when disabled";
+    }
+    {
+      name = "postgresql-collation module wires ordering, restart triggers, and least-privilege user";
+      ok =
+        let
+          svc = pgCollationEnabledCfg.systemd.services.postgresql-collation-refresh;
+        in
+        builtins.elem "postgresql.service" svc.requires
+        && builtins.elem "postgresql-setup.service" svc.requires
+        && builtins.elem "postgresql.service" svc.after
+        && builtins.elem "postgresql-setup.service" svc.after
+        && builtins.elem "postgresql.target" svc.before
+        && builtins.elem "postgresql.target" svc.requiredBy
+        && builtins.elem pgCollationEnabledCfg.services.postgresql.finalPackage svc.restartTriggers
+        && svc.serviceConfig.Type == "oneshot"
+        && svc.serviceConfig.RemainAfterExit
+        && svc.serviceConfig.User == "postgres"
+        && svc.serviceConfig.Group == "postgres";
+      detail = "postgresql-collation module systemd wiring assertions failed";
     }
   ];
 

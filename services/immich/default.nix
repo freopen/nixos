@@ -24,6 +24,7 @@ in
   # Pinned to 15 because /var/lib/postgresql/15 on fv2 requires manual pg_upgrade before bumping.
   services.postgresql = {
     package = pkgs.postgresql_15;
+    autoRefreshCollation.enable = true;
     ensureUsers = [
       {
         name = "root";

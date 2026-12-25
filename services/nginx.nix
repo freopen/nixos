@@ -1,4 +1,8 @@
-{ config, ... }:
+{
+  config,
+  lib,
+  ...
+}:
 let
   logFields = [
     "remote_addr"
@@ -12,6 +16,7 @@ let
     "request_length"
     "http_referer"
     "http_user_agent"
+    "body_bytes_sent"
     "bytes_sent"
     "request_time"
     "upstream_response_time"
@@ -19,6 +24,9 @@ let
     "ssl_cipher"
   ];
   jsonFields = builtins.concatStringsSep "," (map (field: ''"${field}":"''$${field}"'') logFields);
+  publicVhosts = lib.filter (h: h != "localhost") (
+    builtins.attrNames config.services.nginx.virtualHosts
+  );
 in
 {
   networking.firewall.allowedTCPPorts = [
@@ -30,6 +38,7 @@ in
     nginx-https = 443;
     prometheus-nginx = config.services.prometheus.exporters.nginx.port;
     prometheus-nginxlog = config.services.prometheus.exporters.nginxlog.port;
+    prometheus-node-cert = config.services.prometheus.exporters.node-cert.port;
   };
 
   services.nginx = {
@@ -68,26 +77,57 @@ in
           source.files = [ "/var/log/nginx/access.log" ];
           format = "{${jsonFields}}";
           labels.app = "nginx";
+          relabel_configs = [
+            {
+              target_label = "vhost";
+              from = "host";
+              whitelist = publicVhosts;
+            }
+          ];
           histogram_buckets = [
-            0.005
             0.01
-            0.025
             0.05
             0.1
             0.25
             0.5
             1
-            2.5
             5
-            10
           ];
         }
       ];
     };
+    node-cert = {
+      enable = true;
+      listenAddress = "127.0.0.1";
+      paths = map (d: "/var/lib/acme/${d}") (builtins.attrNames config.security.acme.certs);
+      includeGlobs = [ "cert.pem" ];
+    };
   };
 
-  services.monitoring.metrics = {
-    nginx = config.services.prometheus.exporters.nginx.port;
-    nginxlog = config.services.prometheus.exporters.nginxlog.port;
+  services.monitoring = {
+    metrics = {
+      nginx = config.services.prometheus.exporters.nginx.port;
+      nginxlog = config.services.prometheus.exporters.nginxlog.port;
+      node_cert = config.services.prometheus.exporters.node-cert.port;
+    };
+    metricKeepRegex = {
+      nginx = "up|nginx_.*";
+      nginxlog = "up|nginx_http_(response_count_total|request_size_bytes|response_size_bytes|response_time_seconds_hist_(bucket|count|sum))|nginx_parse_errors_total";
+      node_cert = "up|ssl_certificate_expiry_(seconds|failed)";
+    };
+    metricRelabelConfig.node_cert = ''
+      rule {
+        source_labels = ["__name__", "path"]
+        regex = "up;.*|ssl_certificate_expiry_.+;/var/lib/acme/[^/]+/cert\\.pem"
+        action = "keep"
+      }
+
+      rule {
+        source_labels = ["path"]
+        regex = "^/var/lib/acme/([^/]+)/cert\\.pem$"
+        target_label = "domain"
+        replacement = "$1"
+      }
+    '';
   };
 }

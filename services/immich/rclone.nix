@@ -125,6 +125,10 @@ in
     };
   };
 
-  services.monitoring.metrics.immich_rclone = metricsPort;
+  services.monitoring = {
+    metrics.immich_rclone = metricsPort;
+    metricKeepRegex.immich_rclone = "up|rclone_.*|process_(resident_memory_bytes|cpu_seconds_total|open_fds|start_time_seconds)";
+    mountpoints = [ "/var/lib/immich-cloud" ];
+  };
   networking.allocatedPorts.immich-rclone-metrics = metricsPort;
 }

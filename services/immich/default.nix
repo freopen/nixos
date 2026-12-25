@@ -16,7 +16,7 @@ in
     enable = true;
     host = "127.0.0.1";
     environment = {
-      IMMICH_TELEMETRY_INCLUDE = "job,host,api";
+      IMMICH_TELEMETRY_INCLUDE = "job,api";
       IMMICH_API_METRICS_PORT = toString apiMetricsPort;
       IMMICH_MICROSERVICES_METRICS_PORT = toString microservicesMetricsPort;
       IMMICH_MACHINE_LEARNING_URL = lib.mkForce "http://127.0.0.1:${config.services.immich.machine-learning.environment.IMMICH_PORT}";
@@ -99,9 +99,34 @@ in
         "thumbs"
       ];
 
-  services.monitoring.metrics = {
-    immich_server = apiMetricsPort;
-    immich_microservices = microservicesMetricsPort;
+  services.prometheus.exporters = {
+    postgres = {
+      enable = true;
+      listenAddress = "127.0.0.1";
+      runAsLocalSuperUser = true;
+    };
+    redis = {
+      enable = true;
+      listenAddress = "127.0.0.1";
+      group = "redis-immich";
+      extraFlags = [
+        "-redis.addr"
+        "unix://${config.services.redis.servers.immich.unixSocket}"
+      ];
+    };
+  };
+
+  services.monitoring = {
+    metrics = {
+      immich_server = apiMetricsPort;
+      immich_microservices = microservicesMetricsPort;
+      postgres = config.services.prometheus.exporters.postgres.port;
+      redis = config.services.prometheus.exporters.redis.port;
+    };
+    metricKeepRegex = {
+      postgres = "up|pg_up|pg_database_size_bytes|pg_stat_database_.*|pg_stat_activity_.*|pg_stat_bgwriter_.*|pg_locks_count|pg_settings_max_connections|pg_postmaster_start_time_seconds";
+      redis = "up|redis_up|redis_memory_.*|redis_connected_clients|redis_blocked_clients|redis_commands_processed_total|redis_keyspace_.*|redis_evicted_keys_total|redis_expired_keys_total|redis_db_keys.*|redis_rdb_.*|redis_cpu_.*|redis_uptime_in_seconds";
+    };
   };
 
   networking.allocatedPorts = {
@@ -109,5 +134,7 @@ in
     immich-ml = lib.toInt config.services.immich.machine-learning.environment.IMMICH_PORT;
     immich-server-metrics = apiMetricsPort;
     immich-microservices-metrics = microservicesMetricsPort;
+    prometheus-postgres = config.services.prometheus.exporters.postgres.port;
+    prometheus-redis = config.services.prometheus.exporters.redis.port;
   };
 }

@@ -107,6 +107,7 @@ let
       services.monitoring = {
         enable = true;
         metrics."my-svc.v1" = 9999;
+        mountpoints = [ "/var/lib/extra-mount" ];
       };
     }
   ];
@@ -237,10 +238,24 @@ let
       detail = "webhooks module failed to wire nginx/opensmtpd";
     }
     {
-      name = "monitoring module configures upstream services.alloy and sanitizes scrape labels";
+      name = "monitoring module configures upstream services.alloy, journald relabel_rules, and sanitizes scrape labels";
       ok =
         monitoringTestCfg.services.alloy.enable
+        && monitoringTestCfg.services.cadvisor.enable
+        && monitoringTestCfg.services.cadvisor.listenAddress == "127.0.0.1"
+        && monitoringTestCfg.systemd.settings.Manager.DefaultIOAccounting
         && failedPortAssertionsOf monitoringTestCfg == [ ]
+        &&
+          lib.hasInfix "relabel_rules = loki.relabel.journald.rules"
+            monitoringTestCfg.environment.etc."alloy/base.alloy".text
+        && lib.hasInfix "format_as_json = false" monitoringTestCfg.environment.etc."alloy/base.alloy".text
+        && !(lib.hasInfix "tracing {" monitoringTestCfg.environment.etc."alloy/base.alloy".text)
+        &&
+          lib.hasInfix ''regex = "^(/|/var/lib/extra-mount)$"''
+            monitoringTestCfg.environment.etc."alloy/base.alloy".text
+        &&
+          lib.hasInfix ''target_label = "unit"''
+            monitoringTestCfg.environment.etc."alloy/metrics.alloy".text
         &&
           lib.hasInfix ''prometheus.scrape "my_svc_v1"''
             monitoringTestCfg.environment.etc."alloy/metrics.alloy".text
@@ -251,6 +266,32 @@ let
           lib.hasInfix ''"__address__" = "127.0.0.1:9999"''
             monitoringTestCfg.environment.etc."alloy/metrics.alloy".text;
       detail = "monitoring module assertions failed";
+    }
+    {
+      name = "fv2 monitoring exporters are enabled on 127.0.0.1 and nginxlog whitelists public vhosts";
+      ok =
+        let
+          exporters = fv2.services.prometheus.exporters;
+          nginxlogNs = builtins.head exporters.nginxlog.settings.namespaces;
+          vhostRelabel = builtins.head nginxlogNs.relabel_configs;
+        in
+        exporters.postgres.enable
+        && exporters.postgres.listenAddress == "127.0.0.1"
+        && exporters.postgres.runAsLocalSuperUser
+        && exporters.redis.enable
+        && exporters.redis.listenAddress == "127.0.0.1"
+        && fv2.services.cadvisor.enable
+        && fv2.services.cadvisor.listenAddress == "127.0.0.1"
+        && exporters.node-cert.enable
+        && exporters.node-cert.listenAddress == "127.0.0.1"
+        && vhostRelabel.target_label == "vhost"
+        && !(builtins.elem "localhost" vhostRelabel.whitelist)
+        && builtins.elem "freopen.org" vhostRelabel.whitelist
+        && builtins.elem "photos.freopen.org" vhostRelabel.whitelist
+        && builtins.elem "ayrlin.freopen.org" vhostRelabel.whitelist
+        && builtins.elem "hooks.freopen.org" vhostRelabel.whitelist
+        && fv2.services.immich.environment.IMMICH_TELEMETRY_INCLUDE == "job,api";
+      detail = "fv2 monitoring exporter invariants failed";
     }
     {
       name = "postgresql-collation module is inactive by default";

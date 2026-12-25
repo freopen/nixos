@@ -21,7 +21,10 @@ in
       IMMICH_MICROSERVICES_METRICS_PORT = toString microservicesMetricsPort;
       IMMICH_MACHINE_LEARNING_URL = lib.mkForce "http://127.0.0.1:${config.services.immich.machine-learning.environment.IMMICH_PORT}";
     };
-    machine-learning.environment.IMMICH_HOST = lib.mkForce "127.0.0.1";
+    machine-learning.environment = {
+      IMMICH_HOST = lib.mkForce "127.0.0.1";
+      MACHINE_LEARNING_MODEL_REVISION = "v2";
+    };
   };
 
   # Pinned to 15 because /var/lib/postgresql/15 on fv2 requires manual pg_upgrade before bumping.

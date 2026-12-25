@@ -1,3 +1,6 @@
 /flake.lock
 /.direnv/
 /result
+/.pytest_cache/
+/.ruff_cache/
+__pycache__/

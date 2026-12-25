@@ -8,10 +8,14 @@
       "extraNixConfig": "experimental-features = nix-command flakes"
     }
   },
-  "onCreateCommand": "nix-env -iA nixpkgs.nixd nixpkgs.nixfmt nixpkgs.rage nixpkgs.shellcheck",
+  "onCreateCommand": "nix-env -iA nixpkgs.nixd nixpkgs.nixfmt nixpkgs.rage nixpkgs.python3 nixpkgs.ruff nixpkgs.basedpyright nixpkgs.treefmt",
   "customizations": {
     "vscode": {
-      "extensions": ["jnoortheen.nix-ide"]
+      "extensions": [
+        "jnoortheen.nix-ide",
+        "charliermarsh.ruff",
+        "detachhead.basedpyright"
+      ]
     }
   },
   "runArgs": [

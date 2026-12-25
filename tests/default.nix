@@ -2,10 +2,15 @@
   self,
   pkgs,
   nixpkgs,
+  treefmtWrapped,
 }:
 let
   inherit (nixpkgs) lib;
   fv2 = self.nixosConfigurations.fv2.config;
+  pythonTestEnv = pkgs.python3.withPackages (ps: [
+    ps.psycopg
+    ps.pytest
+  ]);
 
   # Secrets & recipients hygiene
   secretFilesOnDisk = lib.sort builtins.lessThan (
@@ -120,6 +125,24 @@ let
     }
   ];
 
+  pythonAppsTestCfg = evalTestSystem [
+    {
+      local.pythonApps = {
+        plain = {
+          src = ../scripts/deploy_remote.py;
+        };
+        tested = {
+          src = ../modules/mail_to_webhook.py;
+          integrationTest = {
+            name = "test-python-apps-sample";
+            testFile = ../modules/test_mail_to_webhook.py;
+            env = pkg: { MAIL_TO_WEBHOOK_BIN = lib.getExe pkg; };
+          };
+        };
+      };
+    }
+  ];
+
   assertions = [
     {
       name = "fv2 evaluates cleanly without unfree packages and with all NixOS assertions passing";
@@ -227,6 +250,16 @@ let
         && svc.serviceConfig.Group == "postgres";
       detail = "postgresql-collation module systemd wiring assertions failed";
     }
+    {
+      name = "python-apps module builds packages and auto-registers integration tests in system.checks";
+      ok =
+        lib.isDerivation pythonAppsTestCfg.local.pythonApps.plain.package
+        && lib.isDerivation pythonAppsTestCfg.local.pythonApps.tested.package
+        && lib.hasSuffix "/bin/tested" pythonAppsTestCfg.local.pythonApps.tested.exe
+        && builtins.elem pythonAppsTestCfg.local.pythonApps.tested.package.tests.integration pythonAppsTestCfg.system.checks
+        && !(pythonAppsTestCfg.local.pythonApps.plain.package ? tests);
+      detail = "python-apps module failed to build packages or auto-register integration tests";
+    }
   ];
 
   failedAssertions = builtins.filter (a: !a.ok) assertions;
@@ -255,25 +288,50 @@ in
         touch $out
       '';
 
-  test-fzf-preview = self.packages.x86_64-linux.fzf-preview.tests.smoke;
-
-  shellcheck =
-    pkgs.runCommand "shellcheck"
+  python-lint =
+    pkgs.runCommand "python-lint"
       {
-        nativeBuildInputs = [ pkgs.shellcheck ];
+        nativeBuildInputs = [ pkgs.ruff ];
       }
       ''
-        shellcheck ${../deploy.sh} ${../edit-secret.sh}
+        ruff check --no-cache --config ${self}/pyproject.toml ${self}
         touch $out
       '';
 
-  nixfmt =
-    pkgs.runCommand "nixfmt-check"
+  python-typecheck =
+    pkgs.runCommand "python-typecheck"
       {
-        nativeBuildInputs = [ pkgs.nixfmt ];
+        nativeBuildInputs = [
+          pkgs.basedpyright
+          pythonTestEnv
+        ];
       }
       ''
-        nixfmt --check $(find ${self} -name '*.nix' | sort)
+        basedpyright --project ${self}/pyproject.toml --pythonpath ${pythonTestEnv}/bin/python
+        touch $out
+      '';
+
+  python-unit-tests =
+    pkgs.runCommand "python-unit-tests"
+      {
+        nativeBuildInputs = [
+          pythonTestEnv
+          pkgs.openssl
+        ];
+      }
+      ''
+        pytest -p no:cacheprovider -c ${self}/pyproject.toml -m "not integration" ${self}
+        touch $out
+      '';
+
+  formatting =
+    pkgs.runCommand "formatting-check"
+      {
+        nativeBuildInputs = [ treefmtWrapped ];
+        RUFF_NO_CACHE = "true";
+      }
+      ''
+        treefmt --config-file ${self}/treefmt.toml --tree-root ${self} --no-cache --ci
         touch $out
       '';
 }

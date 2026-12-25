@@ -1,13 +1,9 @@
 { pkgs, ... }:
-let
-  fzfPreview = pkgs.callPackage ../pkgs/fzf-preview.nix { };
-in
 {
   environment = {
     systemPackages = with pkgs; [
       bat
       broot
-      chafa
       curl
       dig
       fd
@@ -63,7 +59,6 @@ in
     '';
     interactiveShellInit = ''
       ZSH_ALIAS_FINDER_AUTOMATIC=true
-      FZF_DEFAULT_OPTS="--preview '${fzfPreview}/bin/fzf-preview {}'"
     '';
     ohMyZsh = {
       enable = true;

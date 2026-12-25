@@ -1,0 +1,89 @@
+[tool.ruff]
+target-version = "py314"
+line-length = 100
+
+[tool.ruff.lint]
+select = [
+  "A",     # flake8-builtins
+  "ANN",   # flake8-annotations (require full type annotations)
+  "ARG",   # flake8-unused-arguments
+  "B",     # flake8-bugbear
+  "BLE",   # flake8-blind-except (no silent broad exception catches)
+  "C4",    # flake8-comprehensions
+  "DTZ",   # flake8-datetimez
+  "E",     # pycodestyle errors
+  "ERA",   # eradicate commented-out code
+  "F",     # pyflakes
+  "FBT",   # flake8-boolean-trap
+  "FLY",   # flynt
+  "FURB",  # refurb
+  "I",     # isort
+  "ISC",   # flake8-implicit-str-concat
+  "N",     # pep8-naming
+  "PERF",  # perflint
+  "PIE",   # flake8-pie
+  "PL",    # pylint (includes PLW1510: subprocess.run without explicit check=)
+  "PT",    # flake8-pytest-style
+  "PTH",   # flake8-use-pathlib
+  "Q",     # flake8-quotes
+  "RET",   # flake8-return
+  "RSE",   # flake8-raise
+  "RUF",   # ruff-specific rules
+  "S",     # flake8-bandit (includes S602: subprocess shell=True)
+  "SIM",   # flake8-simplify
+  "SLF",   # flake8-private-member-access
+  "SLOT",  # flake8-slots
+  "TC",    # flake8-type-checking
+  "TID",   # flake8-tidy-imports
+  "TRY",   # tryceratops
+  "UP",    # pyupgrade
+  "W",     # pycodestyle warnings
+  "YTT",   # flake8-2020
+]
+ignore = [
+  "S603",   # subprocess with explicit argv list (shell=False) is our intended safe pattern
+  "S607",   # executables are resolved via pinned Nix-wrapped PATH or host PATH
+  "TRY003", # allow clear inline exception messages
+  "PLR0913", # allow explicit DI parameters for testability
+]
+
+[tool.ruff.lint.isort]
+known-first-party = [
+  "deploy",
+  "deploy_remote",
+  "edit_secret",
+  "flake_lock",
+  "mail_to_webhook",
+  "postgresql_collation",
+  "setup_local",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"**/test_*.py" = [
+  "S101",    # pytest assertions
+  "S105",    # test fixture strings
+  "S106",    # test fixture arguments
+  "PLR2004", # literal values in test assertions
+  "SLF001",  # white-box helper assertions where useful
+]
+
+[tool.basedpyright]
+typeCheckingMode = "strict"
+pythonVersion = "3.14"
+include = ["modules", "scripts", "system"]
+extraPaths = ["modules", "scripts", "system"]
+reportUnusedCallResult = "error"
+reportUnnecessaryComparison = "error"
+reportUnreachable = "error"
+reportImplicitOverride = "error"
+reportPropertyTypeMismatch = "error"
+reportAny = "error"
+reportExplicitAny = "error"
+
+[tool.pytest.ini_options]
+pythonpath = ["modules", "scripts", "system"]
+testpaths = ["modules", "scripts", "system"]
+addopts = ["--strict-markers", "--strict-config"]
+markers = [
+  "integration: packaged binary or sandboxed service tests run in NixOS system.checks",
+]

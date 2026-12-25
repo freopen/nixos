@@ -65,6 +65,7 @@
           pkgs.basedpyright
           pkgs.nixd
           pkgs.nixfmt
+          pkgs.pre-commit
           pkgs.rage
           pkgs.ruff
           pythonDevEnv
@@ -91,6 +92,11 @@
 
       devShells.${system}.default = pkgs.mkShellNoCC {
         packages = [ devEnv ];
+        shellHook = ''
+          if command -v git >/dev/null 2>&1 && git rev-parse --git-dir >/dev/null 2>&1; then
+            pre-commit install >/dev/null
+          fi
+        '';
       };
 
       checks.${system} = import ./tests {

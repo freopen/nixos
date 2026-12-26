@@ -1,5 +1,6 @@
 {
   imports = [
+    ./backup.nix
     ./monitoring.nix
     ./ports.nix
     ./postgresql-collation.nix

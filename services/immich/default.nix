@@ -129,6 +129,26 @@ in
     };
   };
 
+  services.backup.prepare.immich-db = {
+    user = "immich";
+    includeStagingDir = true;
+    script = ''
+      shopt -s nullglob
+      latest=""
+      for f in /var/lib/immich/backups/*.sql.gz; do
+        if [ -z "$latest" ] || [ "$f" -nt "$latest" ]; then
+          latest="$f"
+        fi
+      done
+      if [ -z "$latest" ]; then
+        echo "ERROR: No Immich database dumps found in /var/lib/immich/backups" >&2
+        exit 1
+      fi
+      ${pkgs.gzip}/bin/gzip -dc -- "$latest" > "$BACKUP_STAGING_DIR/immich-db.sql"
+      basename -- "$latest" > "$BACKUP_STAGING_DIR/immich-db.source"
+    '';
+  };
+
   networking.allocatedPorts = {
     immich-server = config.services.immich.port;
     immich-ml = lib.toInt config.services.immich.machine-learning.environment.IMMICH_PORT;

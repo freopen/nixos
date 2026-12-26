@@ -33,6 +33,8 @@ in
     }
   ];
 
+  services.backup.paths = [ "${dataDir}/.fishnet-stats" ];
+
   systemd.services.fishnet = {
     wantedBy = [ "multi-user.target" ];
     after = [ "network-online.target" ];

@@ -49,6 +49,7 @@ ignore = [
 
 [tool.ruff.lint.isort]
 known-first-party = [
+  "backup_runner",
   "deploy",
   "deploy_remote",
   "edit_secret",

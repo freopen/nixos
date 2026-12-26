@@ -131,6 +131,57 @@ let
     }
   ];
 
+  backupDisabledCfg = evalTestSystem [ { } ];
+
+  backupEnabledCfg = evalTestSystem [
+    {
+      users.groups.immich = { };
+      users.users.immich = {
+        isSystemUser = true;
+        group = "immich";
+      };
+      users.groups.ghost = { };
+      users.users.ghost = {
+        isSystemUser = true;
+        group = "ghost";
+      };
+      services.backup = {
+        enable = true;
+        passwordFile = "/run/agenix/backup-password";
+        rcloneConfigFile = "/run/agenix/backup-rclone";
+        destinations = {
+          r2 = "rclone:r2-repo:";
+          b2 = "rclone:b2-repo:";
+        };
+        paths = [
+          "/var/lib/fishnet/.fishnet-stats"
+          "/var/lib/ghost/content"
+        ];
+        exclude = [ "/var/lib/ghost/content/data/ghost.db" ];
+        prepare = {
+          ghost = {
+            user = "ghost";
+            script = "true";
+          };
+          immich-db = {
+            user = "immich";
+            includeStagingDir = true;
+            script = "true";
+          };
+        };
+      };
+    }
+  ];
+
+  backupInvalidCfg = evalTestSystem [
+    {
+      services.backup = {
+        enable = true;
+        destinations."bad/name" = "rclone:r2-repo:";
+      };
+    }
+  ];
+
   pythonAppsTestCfg = evalTestSystem [
     {
       local.pythonApps = {
@@ -316,6 +367,87 @@ let
         && svc.serviceConfig.User == "postgres"
         && svc.serviceConfig.Group == "postgres";
       detail = "postgresql-collation module systemd wiring assertions failed";
+    }
+    {
+      name = "backup module is inactive by default";
+      ok =
+        !(backupDisabledCfg.systemd.services ? backup)
+        && !(backupDisabledCfg.systemd.services ? backup-maintenance)
+        && !(backupDisabledCfg.systemd.timers ? backup);
+      detail = "backup units should not be created when services.backup.enable = false";
+    }
+    {
+      name = "backup module configures unprivileged backup user, prepare units, hardening, persistence, and wrappers";
+      ok =
+        let
+          svc = backupEnabledCfg.systemd.services.backup;
+          maint = backupEnabledCfg.systemd.services.backup-maintenance;
+          prepImmich = backupEnabledCfg.systemd.services."backup-prepare-immich-db";
+          prepGhost = backupEnabledCfg.systemd.services."backup-prepare-ghost";
+          pkgNames = map (p: p.name or "") backupEnabledCfg.environment.systemPackages;
+          persistDirs = map (
+            d: if builtins.isString d then d else d.directory
+          ) backupEnabledCfg.environment.persistence."/nix/persist".directories;
+        in
+        backupEnabledCfg.users.users.backup.isSystemUser
+        && svc.serviceConfig.User == "backup"
+        && svc.serviceConfig.Group == "backup"
+        && svc.serviceConfig.AmbientCapabilities == [ "CAP_DAC_READ_SEARCH" ]
+        && svc.serviceConfig.ProtectSystem == "strict"
+        && svc.serviceConfig.ProtectHome == "read-only"
+        && svc.serviceConfig.NoNewPrivileges
+        && builtins.elem "backup-prepare-ghost.service" svc.requires
+        && builtins.elem "backup-prepare-immich-db.service" svc.requires
+        && maint.serviceConfig.User == "backup"
+        && maint.serviceConfig.CapabilityBoundingSet == ""
+        && maint.serviceConfig.ProtectHome
+        && builtins.elem "backup.service" maint.after
+        && prepImmich.serviceConfig.User == "immich"
+        && prepImmich.serviceConfig.Group == "immich"
+        && prepImmich.environment.BACKUP_STAGING_DIR == "/var/lib/backup-staging/immich-db"
+        && prepImmich.unitConfig.RequiresMountsFor == "/var/lib/backup-staging/immich-db"
+        && prepGhost.serviceConfig.User == "ghost"
+        && prepGhost.serviceConfig.Group == "ghost"
+        && (backupEnabledCfg.systemd.timers ? backup)
+        && (backupEnabledCfg.systemd.timers ? backup-maintenance)
+        && builtins.elem "backup-r2" pkgNames
+        && builtins.elem "backup-b2" pkgNames
+        && builtins.elem "/var/cache/backup" persistDirs
+        && builtins.elem "/var/lib/backup-staging/immich-db" persistDirs
+        && !(builtins.elem "/var/lib/backup-staging" persistDirs)
+        && builtins.elem backupEnabledCfg.local.pythonApps.backup-runner.package.tests.integration backupEnabledCfg.system.checks;
+      detail = "backup module wiring assertions failed";
+    }
+    {
+      name = "backup module rejects missing passwordFile, rcloneConfigFile, paths, and invalid destination names";
+      ok =
+        let
+          failedMsgs = map (a: a.message) (builtins.filter (a: !a.assertion) backupInvalidCfg.assertions);
+        in
+        lib.any (lib.hasInfix "passwordFile must be set") failedMsgs
+        && lib.any (lib.hasInfix "rcloneConfigFile must be set") failedMsgs
+        && lib.any (lib.hasInfix "must include at least one path") failedMsgs
+        && lib.any (lib.hasInfix "destinations names must match") failedMsgs;
+      detail = "backup module failed to reject invalid configuration";
+    }
+    {
+      name = "fv2 unified backup covers Ghost, Immich DB, and Fishnet via r2 and b2";
+      ok =
+        fv2.services.backup.enable
+        && fv2.services.restic.backups == { }
+        &&
+          fv2.services.backup.destinations == {
+            r2 = "rclone:r2-repo:";
+            b2 = "rclone:b2-repo:";
+          }
+        && builtins.elem "/var/lib/ghost/content" fv2.services.backup.paths
+        && builtins.elem "/var/lib/fishnet/.fishnet-stats" fv2.services.backup.paths
+        && (fv2.services.backup.prepare ? ghost)
+        && (fv2.services.backup.prepare ? immich-db)
+        && fv2.services.backup.prepare.immich-db.includeStagingDir
+        && fv2.age.secrets.backup-password.owner == "backup"
+        && fv2.age.secrets.backup-rclone.owner == "backup";
+      detail = "fv2 backup configuration invariants failed";
     }
     {
       name = "python-apps module builds packages and auto-registers integration tests in system.checks";

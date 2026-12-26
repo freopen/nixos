@@ -1,5 +1,4 @@
 {
-  config,
   pkgs,
   ...
 }:
@@ -29,19 +28,21 @@ in
     locations."/".proxyPass = "http://127.0.0.1:${toString port}/";
   };
 
-  age.secrets.ghost-backup.file = ../secrets/ghost_backup.age;
-  services.restic.backups.ghost = {
-    environmentFile = config.age.secrets.ghost-backup.path;
+  services.backup = {
     paths = [ "/var/lib/ghost/content" ];
-    backupPrepareCommand = ''
-      ${pkgs.sqlite}/bin/sqlite3 /var/lib/ghost/content/data/ghost.db ".backup /var/lib/ghost/content/data/ghost.db.bak"
-    '';
-    pruneOpts = [
-      "--keep-daily 7"
-      "--keep-weekly 2"
-      "--keep-monthly 1"
-      "--keep-yearly 1"
+    exclude = [
+      "/var/lib/ghost/content/data/ghost.db"
+      "/var/lib/ghost/content/data/ghost.db-shm"
+      "/var/lib/ghost/content/data/ghost.db-wal"
     ];
-    user = "ghost";
+    prepare.ghost = {
+      user = "ghost";
+      script = ''
+        tmp="/var/lib/ghost/content/data/ghost.db.bak.tmp"
+        rm -f "$tmp"
+        ${pkgs.sqlite}/bin/sqlite3 /var/lib/ghost/content/data/ghost.db ".backup $tmp"
+        mv -f "$tmp" /var/lib/ghost/content/data/ghost.db.bak
+      '';
+    };
   };
 }

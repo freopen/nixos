@@ -1,5 +1,6 @@
 {
   imports = [
+    ./backup.nix
     ./chess-erdos.nix
     ./fishnet.nix
     ./ghost.nix

@@ -256,6 +256,30 @@ let
       detail = "immich services must use 127.0.0.1 instead of localhost";
     }
     {
+      name = "immich cloud mounts cover library, thumbs, encoded-video, and profile";
+      ok =
+        let
+          allMounts = [
+            "var-lib-immich-library.mount"
+            "var-lib-immich-thumbs.mount"
+            "var-lib-immich-encoded\\x2dvideo.mount"
+            "var-lib-immich-profile.mount"
+          ];
+          mountWheres = map (m: m.where) fv2.systemd.mounts;
+        in
+        builtins.all (d: builtins.elem "/var/lib/immich/${d}" mountWheres) [
+          "library"
+          "thumbs"
+          "encoded-video"
+          "profile"
+        ]
+        && builtins.all (u: builtins.elem u fv2.systemd.services.immich-server.requires) allMounts
+        && builtins.all (u: builtins.elem u fv2.systemd.services.immich-server.after) allMounts
+        && builtins.all (u: builtins.elem u fv2.systemd.services.immich-machine-learning.requires) allMounts
+        && builtins.all (u: builtins.elem u fv2.systemd.services.immich-machine-learning.after) allMounts;
+      detail = "immich cloud mounts or immich service mount dependencies invariants failed";
+    }
+    {
       name = "rootless-container configures podman, ports, userns keep-id, and unitConfig StartLimit";
       ok =
         rootlessTestCfg.virtualisation.podman.enable

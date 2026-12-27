@@ -2,12 +2,21 @@
   config,
   lib,
   pkgs,
+  utils,
   ...
 }:
 let
   # Non-default metrics ports (Immich defaults 8081/8082 would collide with sat-tracker on 8081).
   apiMetricsPort = 5004;
   microservicesMetricsPort = 5005;
+
+  cloudDirs = [
+    "library"
+    "thumbs"
+    "encoded-video"
+    "profile"
+  ];
+  cloudMountUnits = map (dir: "${utils.escapeSystemdPath "/var/lib/immich/${dir}"}.mount") cloudDirs;
 in
 {
   imports = [ ./rclone.nix ];
@@ -76,28 +85,35 @@ in
     }
   ];
 
-  systemd.mounts =
-    builtins.map
-      (dir: {
-        where = "/var/lib/immich/${dir}";
-        what = "/var/lib/immich-cloud/${dir}";
-        type = "none";
-        options = "bind,_netdev";
-        after = [ "immich-rclone.service" ];
-        bindsTo = [ "immich-rclone.service" ];
-        requiredBy = [
-          "immich-server.service"
-          "immich-machine-learning.service"
-        ];
-        before = [
-          "immich-server.service"
-          "immich-machine-learning.service"
-        ];
-      })
-      [
-        "library"
-        "thumbs"
-      ];
+  # Explicit mount deps ensure switch-to-configuration stops Immich before mounting
+  # and restarts it in a fresh PrivateMounts namespace that sees all bind mounts.
+  systemd.services = {
+    immich-server = {
+      requires = cloudMountUnits;
+      after = cloudMountUnits;
+    };
+    immich-machine-learning = {
+      requires = cloudMountUnits;
+      after = cloudMountUnits;
+    };
+  };
+
+  systemd.mounts = builtins.map (dir: {
+    where = "/var/lib/immich/${dir}";
+    what = "/var/lib/immich-cloud/${dir}";
+    type = "none";
+    options = "bind,_netdev";
+    after = [ "immich-rclone.service" ];
+    bindsTo = [ "immich-rclone.service" ];
+    requiredBy = [
+      "immich-server.service"
+      "immich-machine-learning.service"
+    ];
+    before = [
+      "immich-server.service"
+      "immich-machine-learning.service"
+    ];
+  }) cloudDirs;
 
   services.prometheus.exporters = {
     postgres = {

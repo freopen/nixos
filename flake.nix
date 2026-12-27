@@ -25,19 +25,13 @@
       pkgs = nixpkgs.legacyPackages.${system};
       inherit (pkgs) lib;
 
-      helpers = import ./lib { inherit pkgs; };
-
-      deployRemote = helpers.mkPythonApp {
-        name = "deploy-remote";
-        src = ./scripts/deploy_remote.py;
-        runtimeInputs = [
-          pkgs.less
-          pkgs.nix-diff
-        ];
-      };
-
       pythonPackages = ps: [
+        ps.cyclopts
+        ps.filelock
+        ps.httpx
+        ps.plumbum
         ps.psycopg
+        ps.pydantic
         ps.pytest
       ];
       pythonTestEnv = pkgs.python3.withPackages pythonPackages;
@@ -68,6 +62,7 @@
           pkgs.pre-commit
           pkgs.rage
           pkgs.ruff
+          pkgs.uv
           pythonDevEnv
           treefmtWrapped
         ];
@@ -81,13 +76,7 @@
       };
 
       packages.${system} = {
-        deploy-remote = deployRemote;
         dev-env = devEnv;
-      };
-      apps.${system}.deploy-remote = {
-        type = "app";
-        program = lib.getExe deployRemote;
-        meta.description = "Build, diff, confirm, and apply fv2 NixOS configuration";
       };
 
       devShells.${system}.default = pkgs.mkShellNoCC {

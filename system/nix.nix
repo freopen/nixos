@@ -6,15 +6,24 @@
   ...
 }:
 let
+  flakeDir = "/nix/config";
   flakeLockBin = config.local.pythonApps.flake-lock.exe;
 in
 {
   local.pythonApps.flake-lock = {
     src = ./flake_lock.py;
+    pythonPackages = ps: [
+      ps.cyclopts
+      ps.plumbum
+      ps.pydantic
+    ];
     runtimeInputs = [
       pkgs.git
       pkgs.nix
     ];
+    settings = {
+      flake_dir = flakeDir;
+    };
     integrationTest = {
       name = "test-flake-lock-scripts";
       testFile = ./test_flake_lock.py;
@@ -50,7 +59,7 @@ in
     '';
     autoUpgrade = {
       enable = true;
-      flake = "/nix/config";
+      flake = flakeDir;
       dates = "Sat, 09:00";
       allowReboot = true;
       flags = [ "-L" ];

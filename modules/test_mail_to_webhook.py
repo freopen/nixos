@@ -11,12 +11,15 @@ from typing import TYPE_CHECKING, override
 
 import pytest
 
+import mail_to_webhook
 from mail_to_webhook import (
     EX_DATAERR,
     EX_OK,
     EX_TEMPFAIL,
+    Settings,
     WebhookTarget,
     deliver_mail,
+    main,
     parse_recipient,
     post_to_webhook,
     status_to_exit_code,
@@ -27,6 +30,7 @@ if TYPE_CHECKING:
 
 VALID_HASH = "0123456789abcdef0123456789ABCDEF"
 VALID_RECIPIENT = f"{VALID_HASH}_sat-tracker@hooks.freopen.org"
+TEST_SETTINGS = Settings(host="hooks.freopen.org", connect_host="::1", port=443, timeout=30.0)
 
 
 @pytest.mark.parametrize(
@@ -68,39 +72,75 @@ def test_status_to_exit_code(status: int, expected_rc: int) -> None:
     assert status_to_exit_code(status) == expected_rc
 
 
-def test_deliver_mail_valid_recipient() -> None:
+def test_deliver_mail_valid_recipient(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[tuple[WebhookTarget, bytes]] = []
 
-    def fake_poster(target: WebhookTarget, body: bytes) -> int:
+    def fake_post(
+        target: WebhookTarget,
+        body: bytes,
+        *,
+        settings: Settings,
+    ) -> int:
+        _ = settings
         calls.append((target, body))
         return 200
 
-    rc = deliver_mail(VALID_RECIPIENT, b"Subject: Test\r\n", poster=fake_poster)
+    monkeypatch.setattr(mail_to_webhook, "post_to_webhook", fake_post)
+    rc = deliver_mail(VALID_RECIPIENT, b"Subject: Test\r\n", settings=TEST_SETTINGS)
     assert rc == EX_OK
     assert calls == [
         (WebhookTarget(hash_hex=VALID_HASH, tag="sat-tracker"), b"Subject: Test\r\n"),
     ]
 
 
-def test_deliver_mail_invalid_recipient_drops_without_posting() -> None:
+def test_deliver_mail_invalid_recipient_drops_without_posting(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     called = False
 
-    def fake_poster(_target: WebhookTarget, _body: bytes) -> int:
+    def fake_post(
+        _target: WebhookTarget,
+        _body: bytes,
+        *,
+        settings: Settings,
+    ) -> int:
         nonlocal called
+        _ = settings
         called = True
         return 200
 
-    rc = deliver_mail("bad_recipient@hooks.freopen.org", b"ignored", poster=fake_poster)
+    monkeypatch.setattr(mail_to_webhook, "post_to_webhook", fake_post)
+    rc = deliver_mail("bad_recipient@hooks.freopen.org", b"ignored", settings=TEST_SETTINGS)
     assert rc == EX_OK
     assert not called
 
 
-def test_deliver_mail_network_error_returns_tempfail() -> None:
-    def failing_poster(_target: WebhookTarget, _body: bytes) -> int:
+def test_deliver_mail_network_error_returns_tempfail(monkeypatch: pytest.MonkeyPatch) -> None:
+    def failing_post(
+        _target: WebhookTarget,
+        _body: bytes,
+        *,
+        settings: Settings,
+    ) -> int:
+        _ = settings
         raise ConnectionRefusedError("connection refused")
 
-    rc = deliver_mail(VALID_RECIPIENT, b"body", poster=failing_poster)
+    monkeypatch.setattr(mail_to_webhook, "post_to_webhook", failing_post)
+    rc = deliver_mail(VALID_RECIPIENT, b"body", settings=TEST_SETTINGS)
     assert rc == EX_TEMPFAIL
+
+
+def test_main_returns_tempfail_on_broken_settings(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    bad_settings = tmp_path / "bad.json"
+    _ = bad_settings.write_text("{not valid json", encoding="utf-8")
+    monkeypatch.setenv("MAIL_TO_WEBHOOK_SETTINGS", str(bad_settings))
+
+    assert main() == EX_TEMPFAIL
+    assert "webhook settings error" in capsys.readouterr().err
 
 
 def test_post_to_webhook_loopback_tls(tmp_path: Path) -> None:
@@ -161,9 +201,12 @@ def test_post_to_webhook_loopback_tls(tmp_path: Path) -> None:
         status = post_to_webhook(
             target,
             b"Subject: Hello\n\nBody\x00bytes",
-            server_hostname="hooks.freopen.org",
-            connect_host="127.0.0.1",
-            port=port,
+            settings=Settings(
+                host="hooks.freopen.org",
+                connect_host="127.0.0.1",
+                port=port,
+                timeout=30.0,
+            ),
             ssl_context=client_ctx,
         )
     finally:

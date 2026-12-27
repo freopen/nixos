@@ -39,7 +39,15 @@ in
 
     local.pythonApps.postgresql-refresh-collation = {
       src = ./postgresql_collation.py;
-      pythonPackages = ps: [ ps.psycopg ];
+      pythonPackages = ps: [
+        ps.cyclopts
+        ps.psycopg
+        ps.pydantic
+      ];
+      settings = {
+        pgdata = cfg.dataDir;
+        lock_timeout = collationCfg.lockTimeout;
+      };
       integrationTest = {
         name = "test-postgresql-collation-refresh";
         testFile = ./test_postgresql_collation.py;
@@ -69,9 +77,8 @@ in
       restartTriggers = [ cfg.finalPackage ];
 
       environment = {
-        PGDATA = cfg.dataDir;
+        # libpq/psycopg reads PGPORT directly; pgdata and lock_timeout come via NIX_SCRIPT_SETTINGS.
         PGPORT = toString cfg.settings.port;
-        LOCK_TIMEOUT = collationCfg.lockTimeout;
       };
 
       serviceConfig = {

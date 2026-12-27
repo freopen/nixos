@@ -13,92 +13,84 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 
-def test_skips_system_installed_binaries_and_installs_only_missing() -> None:
+def test_skips_system_installed_binaries_and_installs_only_missing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     installed_cmds: list[list[str]] = []
-    available: set[str] = {"brew", "python3", "ssh", "rsync"}
+    available: set[str] = {"brew", "ssh", "rsync"}
 
     def fake_which(name: str) -> str | None:
         return f"/usr/bin/{name}" if name in available else None
 
-    def fake_runner(args: Sequence[str], *, check: bool) -> subprocess.CompletedProcess[str]:
+    def fake_run(args: Sequence[str], *, check: bool) -> subprocess.CompletedProcess[bytes]:
         assert check is True
         installed_cmds.append(list(args))
-        available.add("rage")
-        return subprocess.CompletedProcess(list(args), 0, stdout="", stderr="")
+        available.update({"uv", "rage"})
+        return subprocess.CompletedProcess(list(args), 0)
 
-    installed = setup_local_dependencies(
-        which=fake_which,
-        runner=fake_runner,
-        python_version=(3, 15),
-    )
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    installed = setup_local_dependencies(which=fake_which)
 
-    assert installed == ["rage"]
-    assert installed_cmds == [["/usr/bin/brew", "install", "rage"]]
+    assert installed == ["uv", "rage"]
+    assert installed_cmds == [["/usr/bin/brew", "install", "uv", "rage"]]
 
 
-def test_skips_brew_completely_when_all_binaries_already_on_path() -> None:
+def test_skips_brew_completely_when_all_binaries_already_on_path(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     called = False
 
     def fake_which(name: str) -> str | None:
         return None if name == "brew" else f"/usr/bin/{name}"
 
-    def fake_runner(args: Sequence[str], *, check: bool) -> subprocess.CompletedProcess[str]:
+    def fake_run(args: Sequence[str], *, check: bool) -> subprocess.CompletedProcess[bytes]:
         nonlocal called
         _ = check
         called = True
-        return subprocess.CompletedProcess(list(args), 0, stdout="", stderr="")
+        return subprocess.CompletedProcess(list(args), 0)
 
-    installed = setup_local_dependencies(
-        which=fake_which,
-        runner=fake_runner,
-        python_version=(3, 15),
-    )
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    installed = setup_local_dependencies(which=fake_which)
 
     assert installed == []
     assert not called
 
 
-def test_dry_run_does_not_invoke_brew_install() -> None:
+def test_dry_run_does_not_invoke_brew_install(monkeypatch: pytest.MonkeyPatch) -> None:
     called = False
 
-    def fake_runner(args: Sequence[str], *, check: bool) -> subprocess.CompletedProcess[str]:
+    def fake_run(args: Sequence[str], *, check: bool) -> subprocess.CompletedProcess[bytes]:
         nonlocal called
         _ = check
         called = True
-        return subprocess.CompletedProcess(list(args), 0, stdout="", stderr="")
+        return subprocess.CompletedProcess(list(args), 0)
 
+    monkeypatch.setattr(subprocess, "run", fake_run)
     missing = setup_local_dependencies(
         dry_run=True,
         which=lambda name: "/opt/homebrew/bin/brew" if name == "brew" else None,
-        runner=fake_runner,
-        python_version=(3, 15),
     )
 
-    assert missing == ["rage", "rsync"]
+    assert missing == ["uv", "rage", "rsync"]
     assert not called
 
 
 def test_fails_when_brew_missing_and_tools_missing() -> None:
     with pytest.raises(SetupError, match="Homebrew"):
-        _ = setup_local_dependencies(which=lambda _name: None, python_version=(3, 15))
+        _ = setup_local_dependencies(which=lambda _name: None)
 
 
-def test_fails_when_python_too_old() -> None:
-    with pytest.raises(SetupError, match="Python"):
-        _ = setup_local_dependencies(python_version=(3, 10))
-
-
-def test_fails_when_required_binary_missing_after_install() -> None:
+def test_fails_when_required_binary_missing_after_install(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     def fake_which(name: str) -> str | None:
         return None if name == "ssh" else f"/usr/bin/{name}"
 
-    def fake_runner(args: Sequence[str], *, check: bool) -> subprocess.CompletedProcess[str]:
+    def fake_run(args: Sequence[str], *, check: bool) -> subprocess.CompletedProcess[bytes]:
         _ = check
-        return subprocess.CompletedProcess(list(args), 0, stdout="", stderr="")
+        return subprocess.CompletedProcess(list(args), 0)
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
 
     with pytest.raises(SetupError, match="ssh"):
-        _ = setup_local_dependencies(
-            which=fake_which,
-            runner=fake_runner,
-            python_version=(3, 15),
-        )
+        _ = setup_local_dependencies(which=fake_which)

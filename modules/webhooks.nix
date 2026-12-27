@@ -5,7 +5,8 @@
 }:
 let
   cfg = config.services.webhooks;
-  certificateDirectory = config.security.acme.certs."hooks.freopen.org".directory;
+  webhookHost = "hooks.freopen.org";
+  certificateDirectory = config.security.acme.certs.${webhookHost}.directory;
   hookMap = lib.concatStringsSep "\n" (
     lib.mapAttrsToList (
       tag: proxyPass: "${builtins.toJSON tag} ${builtins.toJSON proxyPass};"
@@ -27,6 +28,16 @@ in
   config = lib.mkIf (cfg.hooks != { }) {
     local.pythonApps.mail-to-webhook = {
       src = ./mail_to_webhook.py;
+      pythonPackages = ps: [
+        ps.httpx
+        ps.pydantic
+      ];
+      settings = {
+        host = webhookHost;
+        connect_host = "::1";
+        port = 443;
+        timeout = 30.0;
+      };
       integrationTest = {
         name = "test-mail-to-webhook";
         testFile = ./test_mail_to_webhook.py;
@@ -57,7 +68,7 @@ in
       limit_req_zone $binary_remote_addr zone=webhooks:10m rate=1r/s;
     '';
 
-    services.nginx.virtualHosts."hooks.freopen.org" = {
+    services.nginx.virtualHosts.${webhookHost} = {
       forceSSL = true;
       enableACME = true;
       locations."/".return = "404";
@@ -85,26 +96,26 @@ in
         smtp limit max-rcpt 1
         smtp limit max-mails 10
 
-        pki hooks.freopen.org cert "/run/credentials/opensmtpd.service/cert.pem"
-        pki hooks.freopen.org key "/run/credentials/opensmtpd.service/key.pem"
+        pki ${webhookHost} cert "/run/credentials/opensmtpd.service/cert.pem"
+        pki ${webhookHost} key "/run/credentials/opensmtpd.service/key.pem"
 
-        listen on 0.0.0.0 tls pki hooks.freopen.org hostname hooks.freopen.org
-        listen on :: tls pki hooks.freopen.org hostname hooks.freopen.org
+        listen on 0.0.0.0 tls pki ${webhookHost} hostname ${webhookHost}
+        listen on :: tls pki ${webhookHost} hostname ${webhookHost}
 
-        table webhook-recipients { "@hooks.freopen.org" = "webhooks" }
+        table webhook-recipients { "@${webhookHost}" = "webhooks" }
 
         action "webhook" mda "${config.local.pythonApps.mail-to-webhook.exe}" \
           user webhooks virtual <webhook-recipients>
-        match from any for domain hooks.freopen.org action "webhook"
+        match from any for domain ${webhookHost} action "webhook"
       '';
     };
 
-    security.acme.certs."hooks.freopen.org".postRun = ''
+    security.acme.certs.${webhookHost}.postRun = ''
       systemctl restart opensmtpd.service
     '';
     systemd.services.opensmtpd = {
-      after = [ "acme-hooks.freopen.org.service" ];
-      requires = [ "acme-hooks.freopen.org.service" ];
+      after = [ "acme-${webhookHost}.service" ];
+      requires = [ "acme-${webhookHost}.service" ];
       serviceConfig.LoadCredential = [
         "cert.pem:${certificateDirectory}/fullchain.pem"
         "key.pem:${certificateDirectory}/key.pem"

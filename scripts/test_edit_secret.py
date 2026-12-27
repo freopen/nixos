@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import stat
-import subprocess
 import sys
 from typing import TYPE_CHECKING
 
 import pytest
+from plumbum import ProcessExecutionError
 
 from edit_secret import SecretEditError, edit_secret, parse_editor_command, validate_secret_name
 
@@ -207,7 +207,7 @@ def test_edit_secret_cleans_plaintext_and_preserves_secret_on_editor_failure(
     fake_rage = _make_fake_rage(tmp_path)
     fake_editor = _make_fake_editor(tmp_path, fail=True)
 
-    with pytest.raises(subprocess.CalledProcessError):
+    with pytest.raises(ProcessExecutionError):
         _ = edit_secret(
             "demo",
             repo_dir=repo,
@@ -233,7 +233,7 @@ def test_edit_secret_cleans_temp_ciphertext_on_encrypt_failure(tmp_path: Path) -
     fake_rage = _make_fake_rage(tmp_path, fail_encrypt=True)
     fake_editor = _make_fake_editor(tmp_path)
 
-    with pytest.raises(subprocess.CalledProcessError):
+    with pytest.raises(ProcessExecutionError):
         _ = edit_secret(
             "demo",
             repo_dir=repo,

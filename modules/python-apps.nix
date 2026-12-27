@@ -6,6 +6,7 @@
 }:
 let
   helpers = import ../lib { inherit pkgs; };
+  jsonFormat = pkgs.formats.json { };
   cfg = config.local.pythonApps;
 
   integrationTestSubmodule = lib.types.submodule {
@@ -55,6 +56,16 @@ let
           default = [ ];
           description = "Packages prepended to PATH for the wrapped Python executable.";
         };
+        settings = lib.mkOption {
+          type = lib.types.nullOr jsonFormat.type;
+          default = null;
+          description = "Free-form JSON-serializable Nix settings exposed to the script via <APP_NAME>_SETTINGS.";
+        };
+        validateSettings = lib.mkOption {
+          type = lib.types.bool;
+          default = config.settings != null;
+          description = "Validate the generated settings JSON against the script's Settings Pydantic model in system.checks.";
+        };
         integrationTest = lib.mkOption {
           type = lib.types.nullOr integrationTestSubmodule;
           default = null;
@@ -79,6 +90,8 @@ let
             src
             pythonPackages
             runtimeInputs
+            settings
+            validateSettings
             integrationTest
             ;
         };
@@ -98,7 +111,8 @@ in
     system.checks = lib.concatLists (
       lib.mapAttrsToList (
         _: app:
-        lib.optional (
+        lib.optional ((app.package.tests or { }) ? settings) app.package.tests.settings
+        ++ lib.optional (
           app.integrationTest != null
           && (!app.integrationTest.nativeOnly || pkgs.stdenv.hostPlatform == pkgs.stdenv.buildPlatform)
         ) app.package.tests.integration

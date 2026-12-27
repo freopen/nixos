@@ -1,26 +1,35 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# dependencies = [
+#     "cyclopts>=5,<6",
+#     "plumbum>=2,<3",
+# ]
+# ///
 """Decrypt, edit in /dev/shm, and atomically re-encrypt an age secret."""
 
 from __future__ import annotations
 
-import argparse
 import hashlib
 import os
 import re
 import shlex
 import shutil
 import signal
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, cast
+
+from cyclopts import App
+from plumbum import FG, ProcessExecutionError, local
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
     from types import FrameType
 
 DEFAULT_SHM_DIR: Final[Path] = Path("/dev/shm")  # noqa: S108
+DEFAULT_REPO_DIR: Final[Path] = Path(__file__).resolve().parent.parent
 _SECRET_NAME_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9._-]+$")
 
 
@@ -80,18 +89,17 @@ def _encrypt_to_target(
     ct_fd, ct_name = tempfile.mkstemp(prefix=f".{validated_name}.age.", dir=secret_dir)
     ciphertext_path: Path | None = Path(ct_name)
     try:
+        # Passing the open file object to '>' streams straight into the 0600 mkstemp fd.
         with os.fdopen(ct_fd, "wb") as ct_file:
-            _ = subprocess.run(
-                [
-                    rage_bin,
+            _ = (
+                local[rage_bin][
                     "--encrypt",
                     "--recipients-file",
                     str(recipients_path),
                     str(plaintext_path),
-                ],
-                stdout=ct_file,
-                check=True,
-            )
+                ]
+                > ct_file
+            ) & FG
             ct_file.flush()
             os.fsync(ct_file.fileno())
         _ = ciphertext_path.replace(secret_path)
@@ -145,25 +153,24 @@ def edit_secret(
         plaintext_path = Path(pt_name)
 
         if existed:
+            # Passing the open file object to '>' streams plaintext directly to /dev/shm.
             with os.fdopen(pt_fd, "wb") as pt_file:
-                _ = subprocess.run(
-                    [
-                        rage_bin,
+                _ = (
+                    local[rage_bin][
                         "--decrypt",
                         "--identity",
                         str(identity_path),
                         str(secret_path),
-                    ],
-                    stdout=pt_file,
-                    check=True,
-                )
+                    ]
+                    > pt_file
+                ) & FG
         else:
             os.close(pt_fd)
 
         before_digest = _sha256_file(plaintext_path)
 
         editor_env = {**active_env, "TMPDIR": str(shm_dir)}
-        _ = subprocess.run([*editor_cmd, str(plaintext_path)], env=editor_env, check=True)
+        _ = local[editor_cmd[0]][*editor_cmd[1:], str(plaintext_path)].with_env(**editor_env) & FG
 
         if not existed and plaintext_path.stat().st_size == 0:
             print("Aborted: empty secret not written.")
@@ -187,35 +194,41 @@ def edit_secret(
             plaintext_path.unlink(missing_ok=True)
 
 
-class _CliArgs(argparse.Namespace):
-    secret_name: str
-    repo_dir: Path
+app = App(
+    name="edit-secret",
+    help="Decrypt, edit in /dev/shm, and atomically re-encrypt an age secret.",
+)
 
 
-def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        description="Decrypt, edit in /dev/shm, and atomically re-encrypt an age secret."
-    )
-    _ = parser.add_argument("secret_name", help="Secret basename (without .age suffix).")
-    _ = parser.add_argument(
-        "--repo-dir",
-        type=Path,
-        default=Path(__file__).resolve().parent.parent,
-        help="Path to the local NixOS flake repository.",
-    )
-    return parser
+@app.default
+def cli(
+    secret_name: str,
+    *,
+    repo_dir: Path = DEFAULT_REPO_DIR,
+) -> int:
+    """Decrypt, edit in /dev/shm, and atomically re-encrypt an age secret.
+
+    Parameters
+    ----------
+    secret_name:
+        Secret basename (without .age suffix).
+    repo_dir:
+        Path to the local NixOS flake repository.
+    """
+    _ = edit_secret(secret_name, repo_dir=repo_dir.resolve())
+    return 0
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     """CLI entry point for editing secrets."""
     _install_signal_handlers()
-    args = _build_parser().parse_args(argv, namespace=_CliArgs())
     try:
-        _ = edit_secret(args.secret_name, repo_dir=args.repo_dir.resolve())
-    except (SecretEditError, subprocess.CalledProcessError) as exc:
+        tokens = list(argv) if argv is not None else None
+        result = cast("object", app(tokens, result_action="return_value"))  # pyright: ignore[reportAny]
+    except (SecretEditError, ProcessExecutionError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
-    return 0
+    return result if isinstance(result, int) else 0
 
 
 if __name__ == "__main__":

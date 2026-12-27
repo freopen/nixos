@@ -186,10 +186,25 @@ let
     {
       local.pythonApps = {
         plain = {
-          src = ../scripts/deploy_remote.py;
+          src = ../system/flake_lock.py;
+        };
+        flake-lock = {
+          src = ../system/flake_lock.py;
+          pythonPackages = ps: [
+            ps.cyclopts
+            ps.plumbum
+            ps.pydantic
+          ];
+          settings = {
+            flake_dir = "/nix/config";
+          };
         };
         tested = {
           src = ../modules/mail_to_webhook.py;
+          pythonPackages = ps: [
+            ps.httpx
+            ps.pydantic
+          ];
           integrationTest = {
             name = "test-python-apps-sample";
             testFile = ../modules/test_mail_to_webhook.py;
@@ -489,14 +504,37 @@ let
       detail = "fv2 backup configuration invariants failed";
     }
     {
-      name = "python-apps module builds packages and auto-registers integration tests in system.checks";
+      name = "python-apps module builds packages and auto-registers settings and integration tests in system.checks";
       ok =
         lib.isDerivation pythonAppsTestCfg.local.pythonApps.plain.package
+        && lib.isDerivation pythonAppsTestCfg.local.pythonApps.flake-lock.package
         && lib.isDerivation pythonAppsTestCfg.local.pythonApps.tested.package
         && lib.hasSuffix "/bin/tested" pythonAppsTestCfg.local.pythonApps.tested.exe
+        && lib.isDerivation pythonAppsTestCfg.local.pythonApps.flake-lock.package.settingsFile
+        && pythonAppsTestCfg.local.pythonApps.flake-lock.package.settingsEnvVar == "FLAKE_LOCK_SETTINGS"
+        && builtins.elem pythonAppsTestCfg.local.pythonApps.flake-lock.package.tests.settings pythonAppsTestCfg.system.checks
         && builtins.elem pythonAppsTestCfg.local.pythonApps.tested.package.tests.integration pythonAppsTestCfg.system.checks
-        && !(pythonAppsTestCfg.local.pythonApps.plain.package ? tests);
-      detail = "python-apps module failed to build packages or auto-register integration tests";
+        && !(pythonAppsTestCfg.local.pythonApps.plain.package ? tests)
+        && !(pythonAppsTestCfg.local.pythonApps.plain.package ? settingsFile);
+      detail = "python-apps module failed to build packages or auto-register settings/integration tests";
+    }
+    {
+      name = "fv2 registers settings validation checks for all configured pythonApps and installs nix-diff";
+      ok =
+        let
+          appNames = [
+            "backup-runner"
+            "flake-lock"
+            "mail-to-webhook"
+            "postgresql-refresh-collation"
+          ];
+          sysPkgNames = map (p: p.pname or p.name or "") fv2.environment.systemPackages;
+        in
+        builtins.all (
+          n: builtins.elem fv2.local.pythonApps.${n}.package.tests.settings fv2.system.checks
+        ) appNames
+        && builtins.elem "nix-diff" sysPkgNames;
+      detail = "fv2 missing pythonApps settings checks in system.checks or nix-diff in systemPackages";
     }
   ];
 

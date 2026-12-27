@@ -51,13 +51,16 @@ ignore = [
 known-first-party = [
   "backup_runner",
   "deploy",
-  "deploy_remote",
   "edit_secret",
   "flake_lock",
   "mail_to_webhook",
   "postgresql_collation",
   "setup_local",
 ]
+
+[tool.ruff.lint.flake8-type-checking]
+runtime-evaluated-base-classes = ["pydantic.BaseModel"]
+runtime-evaluated-decorators = ["cyclopts.App.command", "cyclopts.App.default"]
 
 [tool.ruff.lint.per-file-ignores]
 "**/test_*.py" = [

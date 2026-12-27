@@ -26,22 +26,6 @@ let
   excludeFile =
     if allExcludes == [ ] then null else pkgs.writeText "backup-excludes" (lib.concatLines allExcludes);
 
-  configFile = pkgs.writeText "backup-config.json" (
-    builtins.toJSON {
-      password_file = cfg.passwordFile;
-      rclone_config_file = cfg.rcloneConfigFile;
-      cache_dir = cacheDir;
-      files_from = "${filesFromFile}";
-      exclude_file = if excludeFile == null then null else "${excludeFile}";
-      staging_dirs = lib.sort builtins.lessThan stagingDirs;
-      inherit (cfg) destinations initialize;
-      extra_backup_args = cfg.extraBackupArgs;
-      prune_opts = cfg.pruneOpts;
-      check_data_subset = cfg.checkDataSubset;
-      user = "backup";
-    }
-  );
-
   prepareServiceName = name: "backup-prepare-${name}.service";
   prepareServiceNames = map prepareServiceName (
     lib.sort builtins.lessThan (builtins.attrNames cfg.prepare)
@@ -66,8 +50,6 @@ let
     pkgs.runCommand "backup-${name}" { nativeBuildInputs = [ pkgs.makeBinaryWrapper ]; } ''
       mkdir -p $out/bin
       makeWrapper ${config.local.pythonApps.backup-runner.exe} $out/bin/backup-${name} \
-        --add-flags "--config" \
-        --add-flags ${lib.escapeShellArg "${configFile}"} \
         --add-flags "exec" \
         --add-flags ${lib.escapeShellArg name} \
         --add-flags "--"
@@ -237,10 +219,29 @@ in
 
     local.pythonApps.backup-runner = {
       src = ./backup_runner.py;
+      pythonPackages = ps: [
+        ps.cyclopts
+        ps.filelock
+        ps.plumbum
+        ps.pydantic
+      ];
       runtimeInputs = [
         pkgs.restic
         pkgs.rclone
       ];
+      settings = {
+        password_file = cfg.passwordFile;
+        rclone_config_file = cfg.rcloneConfigFile;
+        cache_dir = cacheDir;
+        files_from = "${filesFromFile}";
+        exclude_file = if excludeFile == null then null else "${excludeFile}";
+        staging_dirs = lib.sort builtins.lessThan stagingDirs;
+        inherit (cfg) destinations initialize;
+        extra_backup_args = cfg.extraBackupArgs;
+        prune_opts = cfg.pruneOpts;
+        check_data_subset = cfg.checkDataSubset;
+        user = "backup";
+      };
       integrationTest = {
         name = "test-backup-runner";
         testFile = ./test_backup_runner.py;
@@ -331,7 +332,7 @@ in
             Nice = 10;
             IOSchedulingClass = "idle";
             TimeoutStartSec = "4h";
-            ExecStart = "${config.local.pythonApps.backup-runner.exe} --config ${configFile} backup";
+            ExecStart = "${config.local.pythonApps.backup-runner.exe} backup";
           };
         };
       }
@@ -361,7 +362,7 @@ in
             Nice = 10;
             IOSchedulingClass = "idle";
             TimeoutStartSec = "4h";
-            ExecStart = "${config.local.pythonApps.backup-runner.exe} --config ${configFile} maintain";
+            ExecStart = "${config.local.pythonApps.backup-runner.exe} maintain";
           };
         };
       };

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -59,7 +60,9 @@ class _FakeBackend:
             return
         if refresh_database:
             self.databases = [
-                DatabaseCollation(d.name, d.actual, d.actual) if d.name == dbname else d
+                DatabaseCollation(name=d.name, recorded=d.actual, actual=d.actual)
+                if d.name == dbname
+                else d
                 for d in self.databases
             ]
         if collations:
@@ -69,7 +72,7 @@ class _FakeBackend:
 def test_skips_when_standby_signal_present(tmp_path: Path) -> None:
     _ = (tmp_path / "standby.signal").write_text("")
     backend = _FakeBackend(
-        databases=[DatabaseCollation("immich", "2.00", "2.40")],
+        databases=[DatabaseCollation(name="immich", recorded="2.00", actual="2.40")],
     )
     assert refresh_collations(backend, lock_timeout="5min", pgdata=tmp_path) is False
     assert backend.reindexed == []
@@ -78,7 +81,7 @@ def test_skips_when_standby_signal_present(tmp_path: Path) -> None:
 def test_skips_when_in_recovery() -> None:
     backend = _FakeBackend(
         in_recovery=True,
-        databases=[DatabaseCollation("immich", "2.00", "2.40")],
+        databases=[DatabaseCollation(name="immich", recorded="2.00", actual="2.40")],
     )
     assert refresh_collations(backend, lock_timeout="5min") is False
     assert backend.reindexed == []
@@ -87,9 +90,9 @@ def test_skips_when_in_recovery() -> None:
 def test_noop_when_all_collations_match() -> None:
     backend = _FakeBackend(
         databases=[
-            DatabaseCollation("template1", "2.40", "2.40"),
-            DatabaseCollation("postgres", "2.40", "2.40"),
-            DatabaseCollation("untracked", None, None),
+            DatabaseCollation(name="template1", recorded="2.40", actual="2.40"),
+            DatabaseCollation(name="postgres", recorded="2.40", actual="2.40"),
+            DatabaseCollation(name="untracked", recorded=None, actual=None),
         ],
     )
     assert refresh_collations(backend, lock_timeout="5min") is False
@@ -98,7 +101,7 @@ def test_noop_when_all_collations_match() -> None:
 
 def test_fails_loudly_on_missing_database_locale() -> None:
     backend = _FakeBackend(
-        databases=[DatabaseCollation("immich", "2.40", None)],
+        databases=[DatabaseCollation(name="immich", recorded="2.40", actual=None)],
     )
     with pytest.raises(CollationRefreshError, match="missing locale"):
         _ = refresh_collations(backend, lock_timeout="5min")
@@ -107,9 +110,11 @@ def test_fails_loudly_on_missing_database_locale() -> None:
 
 def test_fails_loudly_on_missing_used_collation_locale() -> None:
     backend = _FakeBackend(
-        databases=[DatabaseCollation("immich", "2.40", "2.40")],
+        databases=[DatabaseCollation(name="immich", recorded="2.40", actual="2.40")],
         used_collations={
-            "immich": [UsedCollation("public", "custom_en", "2.40", None)],
+            "immich": [
+                UsedCollation(schema_name="public", name="custom_en", recorded="2.40", actual=None)
+            ],
         },
     )
     with pytest.raises(CollationRefreshError, match="missing locale"):
@@ -120,11 +125,13 @@ def test_fails_loudly_on_missing_used_collation_locale() -> None:
 def test_reindexes_and_refreshes_database_and_used_collations() -> None:
     backend = _FakeBackend(
         databases=[
-            DatabaseCollation("template1", "2.00", "2.40"),
-            DatabaseCollation("immich", "2.40", "2.40"),
+            DatabaseCollation(name="template1", recorded="2.00", actual="2.40"),
+            DatabaseCollation(name="immich", recorded="2.40", actual="2.40"),
         ],
         used_collations={
-            "immich": [UsedCollation("public", "custom_en", "1.0", "2.40")],
+            "immich": [
+                UsedCollation(schema_name="public", name="custom_en", recorded="1.0", actual="2.40")
+            ],
         },
     )
     assert refresh_collations(backend, lock_timeout="2min") is True
@@ -136,7 +143,7 @@ def test_reindexes_and_refreshes_database_and_used_collations() -> None:
 
 def test_fails_if_mismatch_remains_after_refresh() -> None:
     backend = _FakeBackend(
-        databases=[DatabaseCollation("immich", "2.00", "2.40")],
+        databases=[DatabaseCollation(name="immich", recorded="2.00", actual="2.40")],
         clear_on_refresh=False,
     )
     with pytest.raises(CollationRefreshError, match="still has collation mismatch"):
@@ -144,14 +151,21 @@ def test_fails_if_mismatch_remains_after_refresh() -> None:
 
 
 def test_main_formats_psycopg_error_cleanly(
+    tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
+    settings_file = tmp_path / "settings.json"
+    _ = settings_file.write_text(
+        json.dumps({"pgdata": str(tmp_path), "lock_timeout": "5min"}),
+        encoding="utf-8",
+    )
+
     def failing_recovery(_self: PsycopgBackend) -> bool:
         raise psycopg.OperationalError("connection refused")
 
     monkeypatch.setattr(PsycopgBackend, "is_in_recovery", failing_recovery)
-    assert main([]) == 1
+    assert main(["--settings", str(settings_file)]) == 1
     captured = capsys.readouterr()
     assert "ERROR: connection refused" in captured.err
 
@@ -347,8 +361,8 @@ def _verify_lock_timeout_and_standby(
                 time.sleep(0.05)
 
         failed = subprocess.run(
-            [refresh_bin],
-            env={**env, "LOCK_TIMEOUT": "1s"},
+            [refresh_bin, "--lock-timeout", "1s"],
+            env=env,
             capture_output=True,
             check=False,
         )
@@ -426,11 +440,16 @@ def test_sandboxed_postgresql_collation_refresh_end_to_end() -> None:
                 print(pg_log.read_text(encoding="utf-8"), file=sys.stderr)
             raise AssertionError(f"pg_ctl start failed with rc={start_res.returncode}")
 
+        settings_file = tmp_dir / "settings.json"
+        _ = settings_file.write_text(
+            json.dumps({"pgdata": str(pgdata), "lock_timeout": "5min"}),
+            encoding="utf-8",
+        )
         env = {
             **os.environ,
             "PGHOST": str(sockdir),
             "PGUSER": "postgres",
-            "PGDATA": str(pgdata),
+            "POSTGRESQL_REFRESH_COLLATION_SETTINGS": str(settings_file),
         }
 
         try:

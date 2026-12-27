@@ -7,23 +7,25 @@ import json
 import os
 import pwd
 import sqlite3
+import stat
 import subprocess
+import sys
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, NoReturn, cast
 
 import pytest
+from filelock import Timeout
+from plumbum import local
 
-import backup_runner
 from backup_runner import (
     RESTIC_ERR_NO_REPOSITORY,
-    BackupConfig,
     BackupConfigError,
+    Settings,
     acquire_runner_lock,
     clean_staging_dirs,
     exec_restic,
-    load_config,
     main,
     run_backup,
     run_maintain,
@@ -33,23 +35,24 @@ if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
 
-def _make_config(
+def _make_settings(
     tmp_path: Path,
     *,
-    destinations: Mapping[str, str] | None = None,
+    destinations: dict[str, str] | None = None,
     initialize: bool = True,
     staging_dirs: tuple[Path, ...] = (),
     exclude_file: Path | None = None,
     prune_opts: tuple[str, ...] = ("--keep-daily", "7"),
     check_data_subset: str | None = "1%",
-) -> BackupConfig:
+    user: str | None = None,
+) -> Settings:
     pw = tmp_path / "password"
     _ = pw.write_text("test-password\n", encoding="utf-8")
     rclone_conf = tmp_path / "rclone.conf"
     _ = rclone_conf.write_text("", encoding="utf-8")
     files_from = tmp_path / "paths"
     _ = files_from.write_text(f"{tmp_path / 'data'}\n", encoding="utf-8")
-    return BackupConfig(
+    return Settings(
         password_file=pw,
         rclone_config_file=rclone_conf,
         cache_dir=tmp_path / "cache",
@@ -63,11 +66,12 @@ def _make_config(
         extra_backup_args=(),
         prune_opts=prune_opts,
         check_data_subset=check_data_subset,
+        user=user,
     )
 
 
-def test_load_config_valid_and_invalid(tmp_path: Path) -> None:
-    cfg_path = tmp_path / "config.json"
+def test_load_settings_valid_and_invalid(tmp_path: Path) -> None:
+    cfg_path = tmp_path / "settings.json"
     _ = cfg_path.write_text(
         json.dumps(
             {
@@ -86,7 +90,7 @@ def test_load_config_valid_and_invalid(tmp_path: Path) -> None:
         ),
         encoding="utf-8",
     )
-    loaded = load_config(cfg_path)
+    loaded = Settings.load(cfg_path)
     assert loaded.password_file == Path("/run/agenix/pw")
     assert loaded.rclone_config_file == Path("/run/agenix/rclone")
     assert loaded.staging_dirs == (Path("/var/lib/backup-staging/immich-db"),)
@@ -95,14 +99,69 @@ def test_load_config_valid_and_invalid(tmp_path: Path) -> None:
 
     bad_path = tmp_path / "bad.json"
     _ = bad_path.write_text(json.dumps({"destinations": {}}), encoding="utf-8")
-    with pytest.raises(BackupConfigError, match="at least one backup destination"):
-        _ = load_config(bad_path)
+    with pytest.raises(BackupConfigError, match="Failed to load backup settings"):
+        _ = Settings.load(bad_path)
+
+    extra_path = tmp_path / "extra.json"
+    _ = extra_path.write_text(
+        json.dumps(
+            {
+                "password_file": "/run/agenix/pw",
+                "cache_dir": "/var/cache/backup",
+                "files_from": "/nix/store/paths",
+                "destinations": {"r2": "rclone:r2-repo:"},
+                "initialize": True,
+                "unexpected_key": "boom",
+            }
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(BackupConfigError, match="unexpected_key"):
+        _ = Settings.load(extra_path)
 
 
-def test_backup_auto_initializes_and_cleans_staging(
+def _write_fake_restic(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+    *,
+    fail_rules: Mapping[tuple[str, str], tuple[int, str]] = {},
+    bin_name: str = "fake-restic",
+) -> tuple[Path, Path]:
+    """Create an executable fake restic script that logs invocations as JSON lines."""
+    log_path = tmp_path / f"{bin_name}.log"
+    script_path = tmp_path / bin_name
+    rules_literal = {f"{repo}|{sub}": [rc, msg] for (repo, sub), (rc, msg) in fail_rules.items()}
+    body = (
+        f"#!{sys.executable}\n"
+        "import json, os, sys\n"
+        f"log_path = {str(log_path)!r}\n"
+        f"rules = {rules_literal!r}\n"
+        "args = sys.argv[1:]\n"
+        "repo = os.environ.get('RESTIC_REPOSITORY', '')\n"
+        "cache = os.environ.get('RESTIC_CACHE_DIR', '')\n"
+        "with open(log_path, 'a', encoding='utf-8') as f:\n"
+        "    f.write(json.dumps({'args': args, 'repo': repo, 'cache': cache}) + '\\n')\n"
+        "sub = args[0] if args else ''\n"
+        "if f'{repo}|{sub}' in rules:\n"
+        "    rc, msg = rules[f'{repo}|{sub}']\n"
+        "    if msg:\n"
+        "        print(msg, file=sys.stderr)\n"
+        "    sys.exit(rc)\n"
+    )
+    _ = script_path.write_text(body, encoding="utf-8")
+    script_path.chmod(script_path.stat().st_mode | stat.S_IXUSR)
+    return script_path, log_path
+
+
+def _read_restic_log(log_path: Path) -> list[dict[str, object]]:
+    if not log_path.exists():
+        return []
+    return [
+        cast("dict[str, object]", json.loads(line))  # pyright: ignore[reportAny]
+        for line in log_path.read_text(encoding="utf-8").splitlines()
+    ]
+
+
+def test_backup_auto_initializes_and_cleans_staging(tmp_path: Path) -> None:
     staging = tmp_path / "staging" / "immich-db"
     staging.mkdir(parents=True)
     _ = (staging / "immich-db.sql").write_text("SELECT 1;\n", encoding="utf-8")
@@ -112,45 +171,33 @@ def test_backup_auto_initializes_and_cleans_staging(
     excludes = tmp_path / "excludes"
     _ = excludes.write_text("*.tmp\n", encoding="utf-8")
 
-    cfg = _make_config(tmp_path, staging_dirs=(staging,), exclude_file=excludes)
-    calls: list[tuple[list[str], str, str]] = []
+    cfg = _make_settings(tmp_path, staging_dirs=(staging,), exclude_file=excludes)
+    fake_restic, log_path = _write_fake_restic(
+        tmp_path,
+        fail_rules={("rclone:b2-repo:", "cat"): (RESTIC_ERR_NO_REPOSITORY, "")},
+    )
 
-    def fake_run(
-        argv: Sequence[str],
-        *,
-        env: Mapping[str, str],
-        capture_output: bool = False,
-    ) -> subprocess.CompletedProcess[str]:
-        _ = capture_output
-        cmd = list(argv)
-        calls.append((cmd, env["RESTIC_REPOSITORY"], env["RESTIC_CACHE_DIR"]))
-        if cmd[1:3] == ["cat", "config"] and env["RESTIC_REPOSITORY"] == "rclone:b2-repo:":
-            return subprocess.CompletedProcess(cmd, RESTIC_ERR_NO_REPOSITORY, "", "")
-        return subprocess.CompletedProcess(cmd, 0, "", "")
-
-    monkeypatch.setattr(backup_runner, "_run_cmd", fake_run)
-    rc = run_backup(cfg, base_env={})
+    rc = run_backup(cfg, restic_bin=str(fake_restic))
 
     assert rc == 0
-    assert [c[0][1] for c in calls] == ["cat", "init", "backup", "cat", "backup"]
-    b2_backup_cmd = calls[2][0]
-    assert "--group-by" in b2_backup_cmd
-    assert "host" in b2_backup_cmd
-    assert f"--files-from-verbatim={cfg.files_from}" in b2_backup_cmd
-    assert f"--exclude-file={excludes}" in b2_backup_cmd
+    calls = _read_restic_log(log_path)
+    args_list = [cast("list[str]", entry["args"]) for entry in calls]
+    assert [a[0] for a in args_list] == ["cat", "init", "backup", "cat", "backup"]
+    b2_backup = args_list[2]
+    assert "--group-by" in b2_backup
+    assert "host" in b2_backup
+    assert f"--files-from-verbatim={cfg.files_from}" in b2_backup
+    assert f"--exclude-file={excludes}" in b2_backup
     # Staging directory itself is preserved with empty contents.
     assert staging.is_dir()
     assert list(staging.iterdir()) == []
 
 
-def test_backup_isolates_cat_config_and_partial_read_failures(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_backup_isolates_cat_config_and_partial_read_failures(tmp_path: Path) -> None:
     staging = tmp_path / "staging"
     staging.mkdir()
     _ = (staging / "dump.sql").write_text("data", encoding="utf-8")
-    cfg = _make_config(
+    cfg = _make_settings(
         tmp_path,
         destinations={
             "a_auth_err": "rclone:a:",
@@ -159,28 +206,21 @@ def test_backup_isolates_cat_config_and_partial_read_failures(
         },
         staging_dirs=(staging,),
     )
-    seen: list[tuple[str, str]] = []
+    fake_restic, log_path = _write_fake_restic(
+        tmp_path,
+        fail_rules={
+            ("rclone:a:", "cat"): (12, "wrong password"),
+            ("rclone:b:", "backup"): (3, "incomplete read"),
+        },
+    )
 
-    def fake_run(
-        argv: Sequence[str],
-        *,
-        env: Mapping[str, str],
-        capture_output: bool = False,
-    ) -> subprocess.CompletedProcess[str]:
-        _ = capture_output
-        repo = env["RESTIC_REPOSITORY"]
-        subcmd = argv[1]
-        seen.append((repo, subcmd))
-        if repo == "rclone:a:" and subcmd == "cat":
-            return subprocess.CompletedProcess(list(argv), 12, "", "wrong password")
-        if repo == "rclone:b:" and subcmd == "backup":
-            return subprocess.CompletedProcess(list(argv), 3, "", "incomplete read")
-        return subprocess.CompletedProcess(list(argv), 0, "", "")
-
-    monkeypatch.setattr(backup_runner, "_run_cmd", fake_run)
-    rc = run_backup(cfg, base_env={})
+    rc = run_backup(cfg, restic_bin=str(fake_restic))
 
     assert rc == 1
+    seen = [
+        (cast("str", entry["repo"]), cast("list[str]", entry["args"])[0])
+        for entry in _read_restic_log(log_path)
+    ]
     assert seen == [
         ("rclone:a:", "cat"),
         ("rclone:b:", "cat"),
@@ -191,50 +231,27 @@ def test_backup_isolates_cat_config_and_partial_read_failures(
     assert list(staging.iterdir()) == []
 
 
-def test_maintain_runs_sequence_with_fault_isolation(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    cfg = _make_config(tmp_path)
-    seen: list[tuple[str, list[str]]] = []
+def test_maintain_runs_sequence_with_fault_isolation(tmp_path: Path) -> None:
+    cfg = _make_settings(tmp_path)
+    fake_restic, log_path = _write_fake_restic(
+        tmp_path,
+        fail_rules={("rclone:b2-repo:", "forget"): (1, "prune failed")},
+    )
 
-    def fake_run(
-        argv: Sequence[str],
-        *,
-        env: Mapping[str, str],
-        capture_output: bool = False,
-    ) -> subprocess.CompletedProcess[str]:
-        _ = capture_output
-        cmd = list(argv)
-        repo = env["RESTIC_REPOSITORY"]
-        seen.append((repo, cmd))
-        if repo == "rclone:b2-repo:" and cmd[1] == "forget":
-            return subprocess.CompletedProcess(cmd, 1, "", "prune failed")
-        return subprocess.CompletedProcess(cmd, 0, "", "")
-
-    monkeypatch.setattr(backup_runner, "_run_cmd", fake_run)
-    rc = run_maintain(cfg, base_env={})
+    rc = run_maintain(cfg, restic_bin=str(fake_restic))
 
     assert rc == 1
-    assert [(r, c[1]) for r, c in seen] == [
+    entries = _read_restic_log(log_path)
+    seen = [(cast("str", e["repo"]), cast("list[str]", e["args"])) for e in entries]
+    assert [(r, a[0]) for r, a in seen] == [
         ("rclone:b2-repo:", "unlock"),
         ("rclone:b2-repo:", "forget"),
         ("rclone:r2-repo:", "unlock"),
         ("rclone:r2-repo:", "forget"),
         ("rclone:r2-repo:", "check"),
     ]
-    r2_forget = seen[3][1]
-    assert r2_forget == [
-        "restic",
-        "forget",
-        "--group-by",
-        "host",
-        "--prune",
-        "--keep-daily",
-        "7",
-    ]
-    r2_check = seen[4][1]
-    assert r2_check == ["restic", "check", "--with-cache", "--read-data-subset=1%"]
+    assert seen[3][1] == ["forget", "--group-by", "host", "--prune", "--keep-daily", "7"]
+    assert seen[4][1] == ["check", "--with-cache", "--read-data-subset=1%"]
 
 
 def test_main_destination_filter_and_unknown_destination(
@@ -242,7 +259,7 @@ def test_main_destination_filter_and_unknown_destination(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    cfg_path = tmp_path / "cfg.json"
+    cfg_path = tmp_path / "settings.json"
     _ = cfg_path.write_text(
         json.dumps(
             {
@@ -261,23 +278,20 @@ def test_main_destination_filter_and_unknown_destination(
         ),
         encoding="utf-8",
     )
-    repos_run: list[str] = []
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    _, log_path = _write_fake_restic(bin_dir, bin_name="restic")
 
-    def fake_run(
-        argv: Sequence[str],
-        *,
-        env: Mapping[str, str],
-        capture_output: bool = False,
-    ) -> subprocess.CompletedProcess[str]:
-        _ = capture_output
-        repos_run.append(env["RESTIC_REPOSITORY"])
-        return subprocess.CompletedProcess(list(argv), 0, "", "")
+    with local.env(PATH=f"{bin_dir}:{os.environ.get('PATH', '')}"):
+        local.clear_program_cache()
+        assert main(["backup", "--settings", str(cfg_path), "--destination", "r2"]) == 0
+        local.clear_program_cache()
 
-    monkeypatch.setattr(backup_runner, "_run_cmd", fake_run)
-    assert main(["--config", str(cfg_path), "backup", "--destination", "r2"]) == 0
+    repos_run = [cast("str", entry["repo"]) for entry in _read_restic_log(log_path)]
     assert repos_run == ["rclone:r2-repo:"]
 
-    assert main(["--config", str(cfg_path), "backup", "--destination", "missing"]) == 1
+    monkeypatch.setenv("BACKUP_RUNNER_SETTINGS", str(cfg_path))
+    assert main(["backup", "--destination", "missing"]) == 1
     assert "Unknown destination 'missing'" in capsys.readouterr().err
 
 
@@ -285,7 +299,7 @@ def test_runner_lock_contention(tmp_path: Path) -> None:
     cache_dir = tmp_path / "cache"
     with (
         acquire_runner_lock(cache_dir),
-        pytest.raises(BlockingIOError),
+        pytest.raises(Timeout),
         acquire_runner_lock(cache_dir, non_blocking=True),
     ):
         pass
@@ -309,7 +323,7 @@ def test_exec_subcommand_forwards_args_including_help(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    cfg_path = tmp_path / "cfg.json"
+    cfg_path = tmp_path / "settings.json"
     _ = cfg_path.write_text(
         json.dumps(
             {
@@ -333,11 +347,12 @@ def test_exec_subcommand_forwards_args_including_help(
     def fake_execvpe(binary: str, argv: Sequence[str], env: Mapping[str, str]) -> NoReturn:
         raise _ExecIntercepted(binary, list(argv), dict(env))
 
+    monkeypatch.setenv("BACKUP_RUNNER_SETTINGS", str(cfg_path))
     monkeypatch.setattr(os, "geteuid", lambda: 1000)
     monkeypatch.setattr(os, "execvpe", fake_execvpe)
 
     with pytest.raises(_ExecIntercepted) as exc_info:
-        _ = main(["--config", str(cfg_path), "exec", "r2", "--", "--help"])
+        _ = main(["exec", "r2", "--", "--help"])
 
     caught = exc_info.value
     assert caught.binary == "restic"
@@ -352,7 +367,7 @@ def test_exec_restic_drops_privileges_when_root(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    cfg = BackupConfig(
+    cfg = Settings(
         password_file=tmp_path / "pw",
         rclone_config_file=tmp_path / "rclone.conf",
         cache_dir=tmp_path / "cache",
@@ -409,9 +424,10 @@ def test_exec_restic_drops_privileges_when_root(
 
 def test_exec_unknown_destination_returns_error(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    cfg_path = tmp_path / "cfg.json"
+    cfg_path = tmp_path / "settings.json"
     _ = cfg_path.write_text(
         json.dumps(
             {
@@ -430,7 +446,8 @@ def test_exec_unknown_destination_returns_error(
         ),
         encoding="utf-8",
     )
-    assert main(["--config", str(cfg_path), "exec", "missing", "--", "snapshots"]) == 1
+    monkeypatch.setenv("BACKUP_RUNNER_SETTINGS", str(cfg_path))
+    assert main(["exec", "missing", "--", "snapshots"]) == 1
     assert "Unknown destination 'missing'" in capsys.readouterr().err
 
 
@@ -570,7 +587,7 @@ def _init_e2e_workspace(root: Path) -> _E2EWorkspace:
         password_file=password_file,
         rclone_conf=rclone_conf,
         cache_dir=root / "cache",
-        cfg_path=root / "config.json",
+        cfg_path=root / "settings.json",
         files_from=files_from,
         exclude_file=exclude_file,
         ghost_db=ghost_db,
@@ -619,10 +636,11 @@ def test_sandboxed_restic_rclone_backup_and_maintain_end_to_end() -> None:
         ws = _init_e2e_workspace(Path(tmp_name))
         destinations = {"r2": "rclone:r2-repo:", "b2": "rclone:b2-repo:"}
         ws.write_cfg(destinations, ["--keep-last", "1"])
+        env = {**os.environ, "BACKUP_RUNNER_SETTINGS": str(ws.cfg_path)}
 
         # 1. Initial backup auto-initializes both repos, backs up all files, and cleans staging.
         ws.stage_immich()
-        _ = subprocess.run([runner_bin, "--config", str(ws.cfg_path), "backup"], check=True)
+        _ = subprocess.run([runner_bin, "backup"], env=env, check=True)
         assert ws.staging_dir.is_dir()
         assert list(ws.staging_dir.iterdir()) == []
 
@@ -640,7 +658,8 @@ def test_sandboxed_restic_rclone_backup_and_maintain_end_to_end() -> None:
 
         # Verify the `exec` subcommand forwards flags verbatim to restic for a single destination.
         exec_res = subprocess.run(
-            [runner_bin, "--config", str(ws.cfg_path), "exec", "r2", "--", "snapshots", "--json"],
+            [runner_bin, "exec", "r2", "--", "snapshots", "--json"],
+            env=env,
             check=True,
             capture_output=True,
             text=True,
@@ -658,8 +677,8 @@ def test_sandboxed_restic_rclone_backup_and_maintain_end_to_end() -> None:
             encoding="utf-8",
         )
         ws.stage_immich()
-        _ = subprocess.run([runner_bin, "--config", str(ws.cfg_path), "backup"], check=True)
-        _ = subprocess.run([runner_bin, "--config", str(ws.cfg_path), "maintain"], check=True)
+        _ = subprocess.run([runner_bin, "backup"], env=env, check=True)
+        _ = subprocess.run([runner_bin, "maintain"], env=env, check=True)
 
         for dest_name, repo in destinations.items():
             assert (
@@ -678,10 +697,7 @@ def test_sandboxed_restic_rclone_backup_and_maintain_end_to_end() -> None:
             ["--keep-last", "1"],
         )
         ws.stage_immich()
-        partial = subprocess.run(
-            [runner_bin, "--config", str(ws.cfg_path), "backup"],
-            check=False,
-        )
+        partial = subprocess.run([runner_bin, "backup"], env=env, check=False)
         assert partial.returncode == 1
         assert list(ws.staging_dir.iterdir()) == []
         assert (

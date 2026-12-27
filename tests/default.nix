@@ -266,6 +266,7 @@ let
             "var-lib-immich-profile.mount"
           ];
           mountWheres = map (m: m.where) fv2.systemd.mounts;
+          nftContent = fv2.networking.nftables.tables.ratelimit.content;
         in
         builtins.all (d: builtins.elem "/var/lib/immich/${d}" mountWheres) [
           "library"
@@ -276,8 +277,10 @@ let
         && builtins.all (u: builtins.elem u fv2.systemd.services.immich-server.requires) allMounts
         && builtins.all (u: builtins.elem u fv2.systemd.services.immich-server.after) allMounts
         && builtins.all (u: builtins.elem u fv2.systemd.services.immich-machine-learning.requires) allMounts
-        && builtins.all (u: builtins.elem u fv2.systemd.services.immich-machine-learning.after) allMounts;
-      detail = "immich cloud mounts or immich service mount dependencies invariants failed";
+        && builtins.all (u: builtins.elem u fv2.systemd.services.immich-machine-learning.after) allMounts
+        && lib.hasInfix ''log prefix "nft-immich-ratelimit: "'' nftContent
+        && lib.hasInfix "limit rate 1/minute burst 1 packets" nftContent;
+      detail = "immich cloud mounts, mount deps, or rate-limited nftables logging invariants failed";
     }
     {
       name = "rootless-container configures podman, ports, userns keep-id, and unitConfig StartLimit";

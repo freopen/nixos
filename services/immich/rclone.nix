@@ -119,7 +119,11 @@ in
         }
         chain immich {
           type filter hook input priority filter; policy accept;
-          meta skuid immich-rclone ct direction reply limit name "lim_gcp" log drop
+          meta skuid immich-rclone ct direction reply limit name "lim_gcp" jump ratelimit_drop
+        }
+        chain ratelimit_drop {
+          limit rate 1/minute burst 1 packets log prefix "nft-immich-ratelimit: "
+          drop
         }
       '';
     };

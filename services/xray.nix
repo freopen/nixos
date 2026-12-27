@@ -35,6 +35,7 @@ in
     ];
     commonHttpConfig = ''
       set_real_ip_from 127.0.0.1;
+      real_ip_header proxy_protocol;
     '';
   };
 }

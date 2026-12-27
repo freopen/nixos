@@ -24,8 +24,8 @@ let
     "ssl_cipher"
   ];
   jsonFields = builtins.concatStringsSep "," (map (field: ''"${field}":"''$${field}"'') logFields);
-  publicVhosts = lib.filter (h: h != "localhost") (
-    builtins.attrNames config.services.nginx.virtualHosts
+  publicVhosts = lib.attrNames (
+    lib.filterAttrs (h: v: h != "localhost" && !v.default) config.services.nginx.virtualHosts
   );
 in
 {
@@ -54,6 +54,11 @@ in
       log_format json_combined escape=json '{${jsonFields}}';
       access_log /var/log/nginx/access.log json_combined;
     '';
+    virtualHosts."_" = {
+      default = true;
+      rejectSSL = true;
+      locations."/".return = "444";
+    };
   };
 
   security.acme = {

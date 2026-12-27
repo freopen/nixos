@@ -60,6 +60,7 @@ in
     services.nginx.virtualHosts."hooks.freopen.org" = {
       forceSSL = true;
       enableACME = true;
+      locations."/".return = "404";
       locations."/h/" = {
         proxyPass = "$webhook_proxy_pass";
         extraConfig = ''

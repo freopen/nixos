@@ -285,6 +285,7 @@ let
         && builtins.elem 25 webhooksEnabledCfg.networking.firewall.allowedTCPPorts
         && failedPortAssertionsOf webhooksEnabledCfg == [ ]
         && webhooksEnabledCfg.services.nginx.virtualHosts ? "hooks.freopen.org"
+        && webhooksEnabledCfg.services.nginx.virtualHosts."hooks.freopen.org".locations."/".return == "404"
         && lib.hasInfix ''"demo" "http://127.0.0.1:9000/";'' webhooksEnabledCfg.services.nginx.commonHttpConfig;
       detail = "webhooks module failed to wire nginx/opensmtpd";
     }
@@ -337,12 +338,23 @@ let
         && exporters.node-cert.listenAddress == "127.0.0.1"
         && vhostRelabel.target_label == "vhost"
         && !(builtins.elem "localhost" vhostRelabel.whitelist)
+        && !(builtins.elem "_" vhostRelabel.whitelist)
         && builtins.elem "freopen.org" vhostRelabel.whitelist
         && builtins.elem "photos.freopen.org" vhostRelabel.whitelist
         && builtins.elem "ayrlin.freopen.org" vhostRelabel.whitelist
         && builtins.elem "hooks.freopen.org" vhostRelabel.whitelist
         && fv2.services.immich.environment.IMMICH_TELEMETRY_INCLUDE == "job,api";
       detail = "fv2 monitoring exporter invariants failed";
+    }
+    {
+      name = "fv2 nginx rejects unknown hosts by default and extracts real IP from Xray PROXY protocol";
+      ok =
+        fv2.services.nginx.virtualHosts."_".default
+        && fv2.services.nginx.virtualHosts."_".rejectSSL
+        && fv2.services.nginx.virtualHosts."_".locations."/".return == "444"
+        && lib.hasInfix "set_real_ip_from 127.0.0.1;" fv2.services.nginx.commonHttpConfig
+        && lib.hasInfix "real_ip_header proxy_protocol;" fv2.services.nginx.commonHttpConfig;
+      detail = "fv2 nginx default catch-all vhost or PROXY protocol real_ip_header invariant failed";
     }
     {
       name = "postgresql-collation module is inactive by default";

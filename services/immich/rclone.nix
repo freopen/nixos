@@ -99,7 +99,10 @@ in
           tpslimit = 10;
           tpslimit-burst = 1000;
         };
-      ExecStartPost = "${pkgs.rclone}/bin/rclone rc --url=http://127.0.0.1:${toString metricsPort} vfs/refresh dir=thumbs recursive=true --timeout=1h";
+      # Pre-warm the full mount via GCS flat ListR (1k objects/call) instead of per-subdir
+      # ListObjects during nightly Immich integrity walks; run async so Immich doesn't block
+      # behind a ~12m startup scan.
+      ExecStartPost = "${pkgs.rclone}/bin/rclone rc --url=http://127.0.0.1:${toString metricsPort} vfs/refresh recursive=true _async=true";
       Restart = "on-failure";
       TimeoutStartSec = 60 * 60;
     };

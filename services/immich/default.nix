@@ -10,6 +10,7 @@ let
   apiMetricsPort = 5004;
   microservicesMetricsPort = 5005;
 
+  # Backed by GCS Archive via immich-rclone (see ./rclone.nix for lifecycle rules and job hazards).
   cloudDirs = [
     "library"
     "thumbs"

@@ -1,3 +1,18 @@
+# Out-of-band GCS bucket contract (`gcs:immich`, project `storage-420210`, `us-east1`):
+# - Default class is Standard (Always Free eligible for bucket-level ListObjects/WriteObject
+#   and unarchived objects) with Soft Delete + Object Versioning (noncurrent versions expire
+#   after 1d, immediately for `/.immich.bin` which Immich rewrites on startup).
+# - Lifecycle rules transition live objects to Archive for ultra-low cold storage (~$0.0012/GB-mo):
+#   `library/` media after 7d (other `library/` after 60d), `*-preview.jpeg.bin` after 14d;
+#   grid thumbnails, `encoded-video/`, and `profile/` stay in Standard.
+# - Day-to-day reads are shielded by the generous persistent VFS cache (`720d`, 10G min free)
+#   and the nftables download cap below.
+# - Hazards on Archive objects (not covered by Always Free):
+#   * Never run bulk-read jobs (Checksum Mismatch, Extract Metadata: All, Generate Thumbnails: All):
+#     triggers Archive retrieval ($0.05/GB) + egress ($0.12/GB) + Archive Class B ops ($0.50/10k).
+#   * Never run global Storage Template Migration: TZ/template drift renames archived objects via
+#     RewriteObject + DeleteObject, triggering Archive retrieval, Class A ops ($0.50/10k), and
+#     365-day early-deletion fees.
 {
   config,
   lib,
